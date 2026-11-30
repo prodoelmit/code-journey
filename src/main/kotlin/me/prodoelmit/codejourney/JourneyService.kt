@@ -89,8 +89,9 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
             val outcome = if (file == null) {
                 LinkOutcome.FILE_NOT_FOUND
             } else {
-                marker = target.marker
-                    ?.takeIf { it.isValid && FileDocumentManager.getInstance().getFile(it.document) == file }
+                marker = readAction {
+                    target.marker?.takeIf { it.isValid && FileDocumentManager.getInstance().getFile(it.document) == file }
+                }
                 if (marker != null) {
                     target.outcome
                 } else {
@@ -162,7 +163,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
             ?: return@withContext null
         // The file may just have been edited outside the IDE.
         VfsUtil.markDirtyAndRefresh(false, false, false, file)
-        file.takeIf { it.isValid && !it.isDirectory }
+        readAction { file.takeIf { it.isValid && !it.isDirectory } }
     }
 
     private class Found(val outcome: LinkOutcome, val marker: RangeMarker?)
@@ -171,7 +172,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
 
     /** Matches outside of the read lock and retries if the document changes meanwhile. */
     private suspend fun find(file: VirtualFile, anchor: String, lineHint: Int?): Found {
-        if (file.length > MAX_FILE_BYTES) return Found(LinkOutcome.unsearched("File is larger than 5 MB"), null)
+        if (readAction { file.length } > MAX_FILE_BYTES) return Found(LinkOutcome.unsearched("File is larger than 5 MB"), null)
         repeat(RESOLVE_ATTEMPTS) {
             val snapshot = readAction {
                 FileDocumentManager.getInstance().getDocument(file)
