@@ -10,7 +10,8 @@ data class JourneyStep(
     @property:McpDescription(description = "Optional short heading of the step. Default: none.")
     val title: String? = null,
     @property:McpDescription(description = "Code locations this step talks about, listed under the prose. Default: empty.")
-    val links: List<JourneyLink> = emptyList(),
+    // Nullable because the IDE's schema generator marks a non-null list as required despite its default.
+    val links: List<JourneyLink>? = null,
 )
 
 @Serializable

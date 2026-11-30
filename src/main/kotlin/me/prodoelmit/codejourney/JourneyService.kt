@@ -69,7 +69,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
     }
 
     suspend fun show(title: String, steps: List<JourneyStep>, root: String?): JourneyResult {
-        val links = steps.map { step -> step.links.map { resolve(it, root) } }
+        val links = steps.map { step -> step.links.orEmpty().map { resolve(it, root) } }
         val shown = Journey(title, steps, root, links)
         withContext(Dispatchers.EDT) {
             val previous = journey
