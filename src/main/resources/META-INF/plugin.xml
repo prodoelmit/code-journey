@@ -1,0 +1,20 @@
+<idea-plugin>
+    <id>me.prodoelmit.codejourney</id>
+    <name>Code Journey</name>
+    <vendor>prodoelmit</vendor>
+    <description><![CDATA[
+        Adds the <code>show_journey</code> tool to the IDE's MCP server: an agent presents a code walkthrough
+        as ordered steps with clickable links into the code, shown in the Code Journey tool window.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.mcpServer</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <mcpServer.mcpToolset implementation="me.prodoelmit.codejourney.mcp.JourneyToolset"/>
+        <toolWindow id="Code Journey"
+                    anchor="right"
+                    icon="AllIcons.Toolwindows.ToolWindowHierarchy"
+                    factoryClass="me.prodoelmit.codejourney.ui.JourneyToolWindowFactory"/>
+    </extensions>
+</idea-plugin>
