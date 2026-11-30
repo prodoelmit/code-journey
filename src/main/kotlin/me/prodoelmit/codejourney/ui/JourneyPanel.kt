@@ -1,24 +1,44 @@
 package me.prodoelmit.codejourney.ui
 
 import com.intellij.ide.BrowserUtil
+import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
+import com.intellij.openapi.editor.colors.EditorColorsListener
+import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.ui.components.JBHtmlPane
+import com.intellij.ui.components.JBHtmlPaneConfiguration
+import com.intellij.ui.components.JBHtmlPaneStyleConfiguration
 import com.intellij.ui.components.JBPanelWithEmptyText
 import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.components.JBHtmlPane
+import com.intellij.util.ui.ExtendableHTMLViewFactory
+import com.intellij.util.ui.ImageUtil
 import com.intellij.util.ui.JBUI
 import me.prodoelmit.codejourney.Journey
 import me.prodoelmit.codejourney.JourneyService
 import java.awt.BorderLayout
+import java.awt.Image
+import java.awt.image.BufferedImage
+import java.net.URL
+import java.util.Collections
+import java.util.Dictionary
+import java.util.Enumeration
 import javax.swing.SwingUtilities
 import javax.swing.event.HyperlinkEvent
 
 /** One scrolling page with the project's current journey. */
 class JourneyPanel(project: Project, parent: Disposable) : JBPanelWithEmptyText(BorderLayout()) {
     private val service = project.service<JourneyService>()
-    private val pane = JBHtmlPane()
+    private val pane = JBHtmlPane(
+        JBHtmlPaneStyleConfiguration.builder().build(),
+        JBHtmlPaneConfiguration.builder()
+            .imageResolverFactory { JourneyImages(service) }
+            .extensions(ExtendableHTMLViewFactory.Extensions.FIT_TO_WIDTH_IMAGES)
+            .build(),
+    )
     private val scrollPane = JBScrollPane(pane)
     private var rendered: Journey? = null
 
@@ -37,13 +57,16 @@ class JourneyPanel(project: Project, parent: Disposable) : JBPanelWithEmptyText(
                 else -> pane.toolTipText = null
             }
         }
+        val bus = ApplicationManager.getApplication().messageBus.connect(parent)
+        bus.subscribe(EditorColorsManager.TOPIC, EditorColorsListener { service.restyle() })
+        bus.subscribe(LafManagerListener.TOPIC, LafManagerListener { service.restyle() })
         service.addListener(parent) { render(service.journey) }
         render(service.journey)
     }
 
     private fun render(journey: Journey?) {
         if (journey == null) return
-        // Rendering the same journey again only updates link marks: keep the reading position.
+        // Rendering the same journey again only updates marks and colours: keep the reading position.
         val position = if (journey === rendered) scrollPane.verticalScrollBar.value else null
         rendered = journey
         pane.toolTipText = null
@@ -63,20 +86,78 @@ class JourneyPanel(project: Project, parent: Disposable) : JBPanelWithEmptyText(
             val outcome = it.outcome
             LinkView(it.link.file, it.link.label, outcome.line, outcome.status, outcome.message)
         }
-        StepView(step.title, step.text, links)
+        val blocks = journey.blocks[index]
+        val style = journey.styles[index]
+        StepView(
+            title = step.title,
+            text = step.text,
+            links = links,
+            code = blocks.code.mapIndexed { n, code ->
+                CodeView(
+                    code.spec.file, code.spec.label, code.firstLine, code.lastLine, style.code[n], code.problems,
+                )
+            },
+            diffs = blocks.diffs.mapIndexed { n, diff ->
+                val styled = style.diffs[n]
+                DiffView(
+                    diff.spec.file,
+                    diff.spec.label,
+                    "${diff.beforeTitle} → ${diff.afterTitle}",
+                    styled.problems,
+                    styled.hunks,
+                )
+            },
+            images = blocks.images.map {
+                val url = it.url.takeIf { _ -> it.loaded.image != null }
+                ImageView(url, it.loaded.file != null, it.loaded.problem)
+            },
+            fences = style.fences,
+        )
     }
 
     private fun tooltip(href: String): String? = service.journey?.let { JourneyHtml.tooltip(href, views(it)) }
 
     private fun follow(href: String) {
-        val position = JourneyHtml.parseHref(href)
-        if (position != null) {
-            val (step, link) = position
-            service.journey?.links?.getOrNull(step)?.getOrNull(link)?.let(service::navigate)
+        val target = JourneyHtml.parseHref(href)
+        if (target != null) {
+            val journey = service.journey ?: return
+            val step = target.step
+            val index = target.index
+            when (target.kind) {
+                TargetKind.LINK -> journey.links.getOrNull(step)?.getOrNull(index)?.let(service::navigate)
+                TargetKind.CODE ->
+                    journey.blocks.getOrNull(step)?.code?.getOrNull(index)?.let { service.navigate(it.target) }
+
+                TargetKind.DIFF -> journey.blocks.getOrNull(step)?.diffs?.getOrNull(index)?.let(service::openDiff)
+                TargetKind.IMAGE -> journey.blocks.getOrNull(step)?.images?.getOrNull(index)?.let(service::openImage)
+            }
         } else if (JourneyHtml.isDeadReference(href)) {
             tooltip(href)?.let(service::warn)
         } else if (href.startsWith("http://", ignoreCase = true) || href.startsWith("https://", ignoreCase = true)) {
             BrowserUtil.browse(href)
         }
     }
+}
+
+/**
+ * Hands the pane the preloaded images. Anything else gets a blank one: a null would make Swing
+ * load the URL itself.
+ */
+internal class JourneyImages(private val service: JourneyService) : Dictionary<URL, Image>() {
+    private val blank = ImageUtil.createImage(1, 1, BufferedImage.TYPE_INT_ARGB)
+
+    // Keyed by the string: URL equality resolves host names.
+    override fun get(key: Any?): Image = service.journey?.image(key.toString()) ?: blank
+
+    override fun size(): Int = 0
+
+    override fun isEmpty(): Boolean = false
+
+    override fun keys(): Enumeration<URL> = Collections.emptyEnumeration()
+
+    override fun elements(): Enumeration<Image> = Collections.emptyEnumeration()
+
+    override fun put(key: URL?, value: Image?): Image? = null
+
+    override fun remove(key: Any?): Image? = null
 }

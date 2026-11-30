@@ -24,8 +24,13 @@ class JourneyToolset : McpToolset {
         |ordered steps of markdown prose with clickable links into the code. Use it to explain how code
         |works or to trace a flow, instead of listing file paths in chat. Each call replaces the previous journey.
         |A link is located by its `anchor`, a snippet copied verbatim from the file; `line` is only a hint.
-        |The result gives the line every link resolved to, and lists the links that could not be located
-        |reliably and the inline citations that point at no link.
+        |A step can also show: `code`, excerpts the IDE reads and highlights itself (anchor, optional
+        |end_anchor), so never paste file contents into the prose; `diffs`, opened in the IDE's diff viewer,
+        |from before/after texts or git revisions, optionally with inline hunks; local images with
+        |![alt](path); and ```lang fenced blocks.
+        |The result gives the line every link resolved to and the lines every excerpt shows, and lists the
+        |links that could not be located reliably, the inline citations that point at nothing and what is
+        |wrong with any block.
         """,
     )
     suspend fun show_journey(

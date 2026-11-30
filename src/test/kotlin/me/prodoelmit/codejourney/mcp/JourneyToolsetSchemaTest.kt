@@ -30,5 +30,9 @@ class JourneyToolsetSchemaTest {
         assertEquals(step.toString(), listOf("text"), step.required())
         val link = step.jsonObject.getValue("properties").jsonObject.getValue("links").jsonObject.getValue("items")
         assertEquals(link.toString(), listOf("file", "anchor"), link.required())
+        val code = step.jsonObject.getValue("properties").jsonObject.getValue("code").jsonObject.getValue("items")
+        assertEquals(code.toString(), listOf("file", "anchor"), code.required())
+        val diff = step.jsonObject.getValue("properties").jsonObject.getValue("diffs").jsonObject.getValue("items")
+        assertEquals(diff.toString(), listOf("file"), diff.required())
     }
 }

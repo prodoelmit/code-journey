@@ -3,15 +3,28 @@ package me.prodoelmit.codejourney.model
 import com.intellij.mcpserver.annotations.McpDescription
 import kotlinx.serialization.Serializable
 
+// Lists and flags are nullable because the IDE's schema generator marks a non-null one as required despite its default.
+
 @Serializable
 data class JourneyStep(
-    @property:McpDescription(description = "Markdown prose of this step. Cite one of the step's links inline as [text](link:N), N being its 1-based position in `links`.")
+    @property:McpDescription(
+        description = "Markdown prose of this step. Cite one of the step's links inline as [text](link:N) and one of " +
+            "its diffs as [text](diff:N), N being the 1-based position in `links` or `diffs`. " +
+            "```lang fenced blocks are highlighted (```diff colours added and removed lines); " +
+            "![alt](path) shows a local image file.",
+    )
     val text: String,
     @property:McpDescription(description = "Optional short heading of the step. Default: none.")
     val title: String? = null,
     @property:McpDescription(description = "Code locations this step talks about, listed under the prose. Default: empty.")
-    // Nullable because the IDE's schema generator marks a non-null list as required despite its default.
     val links: List<JourneyLink>? = null,
+    @property:McpDescription(
+        description = "Code excerpts shown highlighted under the prose. The IDE reads them from the files, " +
+            "so do not copy the code into `text`. Default: empty.",
+    )
+    val code: List<JourneyCode>? = null,
+    @property:McpDescription(description = "Diffs the user opens in the IDE's diff viewer. Default: empty.")
+    val diffs: List<JourneyDiff>? = null,
 )
 
 @Serializable
@@ -26,6 +39,54 @@ data class JourneyLink(
     val label: String? = null,
 )
 
+@Serializable
+data class JourneyCode(
+    @property:McpDescription(description = "File path, absolute or relative to `root` (default root: the project directory).")
+    val file: String,
+    @property:McpDescription(description = "Snippet copied verbatim from the first line to show (max 500 chars). It is what locates the excerpt.")
+    val anchor: String,
+    @property:McpDescription(description = "Optional 1-based line number hint, used to choose between several matches of the anchor. Default: none.")
+    val line: Int? = null,
+    @property:McpDescription(
+        description = "Optional snippet from the last line to show, searched from the anchor on. " +
+            "Default: show 10 lines from the anchor's last line.",
+    )
+    val end_anchor: String? = null,
+    @property:McpDescription(description = "Optional number of lines to show before the anchor. Default: 0.")
+    val lines_before: Int? = null,
+    @property:McpDescription(
+        description = "Optional number of lines to show after the end: after `end_anchor` (default 0), " +
+            "else after the anchor (default 9). An excerpt is cut at 60 lines.",
+    )
+    val lines_after: Int? = null,
+    @property:McpDescription(description = "Optional heading of the excerpt. Default: file name and lines.")
+    val label: String? = null,
+)
+
+@Serializable
+data class JourneyDiff(
+    @property:McpDescription(description = "File path, absolute or relative to `root` (default root: the project directory).")
+    val file: String,
+    @property:McpDescription(
+        description = "Old text. Give either `before_text` and `after_text` (\"\" is allowed) or `base_ref`, not both.",
+    )
+    val before_text: String? = null,
+    @property:McpDescription(description = "New text, together with `before_text`.")
+    val after_text: String? = null,
+    @property:McpDescription(description = "Git revision holding the old content of `file`, e.g. HEAD~1.")
+    val base_ref: String? = null,
+    @property:McpDescription(description = "Git revision holding the new content, with `base_ref`. Default: the working tree.")
+    val head_ref: String? = null,
+    @property:McpDescription(description = "Optional snippet of the new content to scroll the diff viewer to. Default: none.")
+    val anchor: String? = null,
+    @property:McpDescription(description = "Optional 1-based line of the new content: where to scroll, or a hint for `anchor`.")
+    val line: Int? = null,
+    @property:McpDescription(description = "Optional text of the diff's link. Default: file name and revisions.")
+    val label: String? = null,
+    @property:McpDescription(description = "Also show the changed hunks in the step as a unified diff. Default: false.")
+    val inline: Boolean? = null,
+)
+
 /** Result of `show_journey`. No defaults on purpose: the MCP serializer would omit defaulted fields. */
 @Serializable
 data class JourneyResult(
@@ -36,8 +97,12 @@ data class JourneyResult(
     val links: List<LinkLocation>,
     @property:McpDescription(description = "Every link that is not resolved; fix its anchor or line hint and call the tool again if it matters.")
     val problems: List<LinkProblem>,
-    @property:McpDescription(description = "Inline citations in step prose that point at no link and so are dead.")
+    @property:McpDescription(description = "Inline citations in step prose that point at no link or diff and so are dead.")
     val bad_references: List<BadReference>,
+    @property:McpDescription(description = "Every code excerpt, in order, with the lines it shows.")
+    val code: List<CodeLocation>,
+    @property:McpDescription(description = "What is wrong with code excerpts, diffs, images and fenced blocks; empty if all are shown as asked.")
+    val block_problems: List<BlockProblem>,
 )
 
 @Serializable
@@ -51,6 +116,42 @@ data class LinkLocation(
     val status: String,
     @property:McpDescription(description = "1-based line the link opens at; for unresolved it is only the line hint kept within the file (1 without a hint). Null if the file was not found or could not be searched.")
     val line: Int?,
+)
+
+@Serializable
+data class CodeLocation(
+    @property:McpDescription(description = "1-based step number.")
+    val step: Int,
+    @property:McpDescription(description = "1-based position in the step's `code`.")
+    val block: Int,
+    val file: String,
+    @property:McpDescription(description = "ok, truncated, ambiguous, fuzzy, unresolved or file_not_found.")
+    val status: String,
+    @property:McpDescription(description = "1-based first line shown; null if no code is shown.")
+    val first_line: Int?,
+    @property:McpDescription(description = "1-based last line shown; null if no code is shown.")
+    val last_line: Int?,
+)
+
+@Serializable
+data class BlockProblem(
+    @property:McpDescription(description = "1-based step number.")
+    val step: Int,
+    @property:McpDescription(description = "code, diff, image or fence.")
+    val kind: String,
+    @property:McpDescription(description = "1-based position among the step's blocks of this kind.")
+    val index: Int,
+    @property:McpDescription(description = "The file, image path or fence language concerned.")
+    val target: String,
+    @property:McpDescription(
+        description = "code: truncated, ambiguous, fuzzy, unresolved, file_not_found, end_anchor_not_found. " +
+            "diff: invalid, unknown_ref, file_not_found, empty_diff, binary, too_big, git_failed, truncated, " +
+            "ambiguous, fuzzy, unresolved, unavailable. " +
+            "image: file_not_found, too_big, unsupported, remote, forbidden_scheme. " +
+            "fence: unknown_language, highlight_failed.",
+    )
+    val status: String,
+    val message: String,
 )
 
 @Serializable
@@ -84,3 +185,34 @@ enum class LinkStatus(val wireName: String) {
     UNRESOLVED("unresolved"),
     FILE_NOT_FOUND("file_not_found"),
 }
+
+enum class BlockKind(val wireName: String) {
+    CODE("code"),
+    DIFF("diff"),
+    IMAGE("image"),
+    FENCE("fence"),
+}
+
+enum class BlockStatus(val wireName: String) {
+    TRUNCATED("truncated"),
+    AMBIGUOUS("ambiguous"),
+    FUZZY("fuzzy"),
+    UNRESOLVED("unresolved"),
+    FILE_NOT_FOUND("file_not_found"),
+    END_ANCHOR_NOT_FOUND("end_anchor_not_found"),
+    INVALID("invalid"),
+    UNKNOWN_REF("unknown_ref"),
+    EMPTY_DIFF("empty_diff"),
+    BINARY("binary"),
+    TOO_BIG("too_big"),
+    GIT_FAILED("git_failed"),
+    UNAVAILABLE("unavailable"),
+    UNSUPPORTED("unsupported"),
+    REMOTE("remote"),
+    FORBIDDEN_SCHEME("forbidden_scheme"),
+    UNKNOWN_LANGUAGE("unknown_language"),
+    HIGHLIGHT_FAILED("highlight_failed"),
+}
+
+/** Something wrong with a block, before it is known which step and position the block has. */
+data class Problem(val status: BlockStatus, val message: String)

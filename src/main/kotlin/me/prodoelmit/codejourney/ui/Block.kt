@@ -1,0 +1,87 @@
+package me.prodoelmit.codejourney.ui
+
+import me.prodoelmit.codejourney.model.LinkStatus
+import me.prodoelmit.codejourney.model.Problem
+
+/** A piece of the rendered page, in reading order. */
+sealed interface Block {
+    /** @param text plain text */
+    data class Heading(val level: Int, val text: String) : Block
+
+    /** @param html rendered, sanitized markdown */
+    data class Prose(val html: String) : Block
+
+    /**
+     * A code excerpt under its clickable header.
+     *
+     * @param location file name and lines, shown beside a custom label
+     * @param lines empty if there is nothing to show
+     */
+    data class Code(
+        val href: String,
+        val label: String,
+        val location: String?,
+        val firstLine: Int?,
+        val lines: List<StyledLine>,
+        val problems: List<Problem>,
+    ) : Block
+
+    /** The changed hunks of a diff under its clickable header. */
+    data class DiffHunks(
+        val href: String,
+        val label: String,
+        val lines: List<StyledLine>,
+        val problems: List<Problem>,
+    ) : Block
+
+    data class LinkList(val links: List<Item>, val diffs: List<DiffItem>) : Block {
+        data class Item(val href: String, val link: LinkView)
+
+        data class DiffItem(val href: String, val label: String, val problems: List<Problem>)
+    }
+}
+
+data class LinkView(
+    val file: String,
+    val label: String?,
+    val line: Int?,
+    val status: LinkStatus,
+    val message: String?,
+)
+
+data class CodeView(
+    val file: String,
+    val label: String?,
+    val firstLine: Int?,
+    val lastLine: Int?,
+    val lines: List<StyledLine>,
+    val problems: List<Problem>,
+)
+
+/** @param hunks null unless the diff is shown inline */
+data class DiffView(
+    val file: String,
+    val label: String?,
+    /** What is compared, e.g. `HEAD~1 → working tree`. */
+    val revisions: String,
+    val problems: List<Problem>,
+    val hunks: List<StyledLine>? = null,
+)
+
+/**
+ * @param url what the pane's image resolver knows the loaded image by; null if it was not loaded
+ * @param openable whether there is a local file to open
+ */
+data class ImageView(val url: String?, val openable: Boolean, val problem: Problem?)
+
+data class StepView(
+    val title: String?,
+    val text: String,
+    val links: List<LinkView>,
+    val code: List<CodeView> = emptyList(),
+    val diffs: List<DiffView> = emptyList(),
+    /** Parallel to [JourneyHtml.images] of [text]. */
+    val images: List<ImageView> = emptyList(),
+    /** Parallel to [JourneyHtml.fences] of [text]; a missing entry is shown plain. */
+    val fences: List<List<StyledLine>> = emptyList(),
+)

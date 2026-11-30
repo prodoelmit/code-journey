@@ -74,7 +74,7 @@ class JourneyHtmlTest {
 
     @Test
     fun hrefRoundTrip() {
-        assertEquals(3 to 4, JourneyHtml.parseHref(JourneyHtml.href(3, 4)))
+        assertEquals(Target(TargetKind.LINK, 3, 4),JourneyHtml.parseHref(JourneyHtml.href(3, 4)))
         assertNull(JourneyHtml.parseHref("https://example.com"))
         assertNull(JourneyHtml.parseHref("journey://link/1"))
     }
