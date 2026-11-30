@@ -5,6 +5,7 @@
     <description><![CDATA[
         Adds the <code>show_journey</code> tool to the IDE's MCP server: an agent presents a code walkthrough
         as ordered steps with clickable links into the code, shown in the Code Journey tool window.
+        Past walkthroughs are kept per project and can be reopened, exported and imported.
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>

@@ -1,11 +1,29 @@
 # Code Journey
 
-A JetBrains IDE plugin that lets an agent show a code walkthrough in the IDE. It adds one tool,
-`show_journey`, to the IDE's bundled MCP server and renders the result in the **Code Journey** tool window.
+A JetBrains IDE plugin that lets an agent show a code walkthrough in the IDE. It adds the tools
+`show_journey`, `list_journeys` and `reopen_journey` to the IDE's bundled MCP server and renders journeys in
+the **Code Journey** tool window.
 
 Targets build 263 (CLion and other IDEs with the `com.intellij.mcpServer` plugin).
 
-## Tool
+## History
+
+The input of every `show_journey` call is saved with its title and time, and the last 30 are kept per
+project. The tool window restores the journey shown last when the project is opened again, and its picker
+switches between the saved ones. The buttons next to it delete the shown entry, export it as a `.json` file
+and import such a file (a bare `{title, steps, root?}` object works too) as a new entry.
+
+A restored or reopened journey is built anew: anchors are located in the current code, excerpts, images and
+git revisions are read again, and what no longer resolves is marked like in a new call.
+
+The history is one JSON file per journey in `projects/<project>/code-journey/` under the IDE's system
+directory (on macOS `~/Library/Caches/JetBrains/<IDE version>/`), outside the project. That directory
+belongs to one IDE version and one project path: export what should outlive either.
+
+- `list_journeys()` → `{journeys: [{id, title, shown_at, steps, last_shown}]}`, newest first
+- `reopen_journey(id)` shows a saved journey and returns what `show_journey` returns
+
+## Showing a journey
 
 `show_journey(title, steps, root?)`
 
@@ -79,7 +97,7 @@ confirm with *Apply* (restart if asked), and enable the MCP server in *Settings 
 
 ## Limits
 
-- Only the last journey of a project is kept, until the project is closed.
+- The history keeps 30 journeys per project; an imported file is at most 20 MB.
 - Files over 5 MB are not searched; anchors are cut to 500 characters. Diff sides are at most 1 MB.
 - Mermaid, base64 and remote images are not supported.
 - The approximate search has a cost limit per link. In large repetitive files it covers the lines
