@@ -105,6 +105,25 @@ data class JourneyResult(
     val block_problems: List<BlockProblem>,
 )
 
+/** Result of `list_journeys`. */
+@Serializable
+data class JourneyList(
+    @property:McpDescription(description = "Newest first.")
+    val journeys: List<JourneyEntry>,
+)
+
+@Serializable
+data class JourneyEntry(
+    val id: String,
+    val title: String,
+    @property:McpDescription(description = "When show_journey was called, ISO-8601 UTC.")
+    val shown_at: String,
+    @property:McpDescription(description = "Number of steps.")
+    val steps: Int,
+    @property:McpDescription(description = "True for the journey shown last, which is restored when the project opens.")
+    val last_shown: Boolean,
+)
+
 @Serializable
 data class LinkLocation(
     @property:McpDescription(description = "1-based step number.")
