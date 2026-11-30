@@ -86,7 +86,9 @@ class StepStyle(
     class DiffStyle(val hunks: List<StyledLine>?, val problems: List<Problem>)
 }
 
+/** @param id of the history entry this was shown from; null if it could not be saved */
 class Journey(
+    val id: String?,
     val title: String,
     val steps: List<JourneyStep>,
     val root: String?,

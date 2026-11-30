@@ -1,0 +1,183 @@
+package me.prodoelmit.codejourney.history
+
+import com.intellij.openapi.diagnostic.logger
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import me.prodoelmit.codejourney.model.JourneyStep
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+import kotlin.io.path.extension
+import kotlin.io.path.fileSize
+import kotlin.io.path.nameWithoutExtension
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/**
+ * A `show_journey` call as it was made, with when it was made. Also the format of exported files.
+ *
+ * @param shownAt milliseconds since the epoch; distinct within a history
+ */
+@Serializable
+data class JourneyRecord(
+    val id: String,
+    val title: String,
+    @SerialName("shown_at") val shownAt: Long,
+    val steps: List<JourneyStep>,
+    val root: String? = null,
+)
+
+/** The `show_journey` input read from an imported file; anything else in the file is ignored. */
+@Serializable
+data class JourneyInput(
+    val title: String,
+    val steps: List<JourneyStep>,
+    val root: String? = null,
+)
+
+data class JourneySummary(val id: String, val title: String, val shownAt: Long, val steps: Int)
+
+/**
+ * The past journeys of a project, one JSON file each in [directory], and which of them was shown last.
+ * Everything here blocks on the disk and throws [IOException] if it cannot be written; not for the EDT.
+ */
+class JourneyHistory(private val directory: Path, private val clock: () -> Long = System::currentTimeMillis) {
+    /** @param revision grows with every change, to tell which of two snapshots is newer */
+    data class Snapshot(val revision: Long, val entries: List<JourneySummary>)
+
+    private var revision = 0L
+    private var marked = 0L
+
+    /** Newest first. Files that cannot be read as a journey are left alone and not listed. */
+    @Synchronized
+    fun snapshot(): Snapshot =
+        Snapshot(revision, records().map { JourneySummary(it.id, it.title, it.shownAt, it.steps.size) })
+
+    /** Saves a new entry and drops the oldest ones beyond [LIMIT]. */
+    @Synchronized
+    fun add(title: String, steps: List<JourneyStep>, root: String?): JourneyRecord {
+        val older = records()
+        val shownAt = maxOf(clock(), (older.firstOrNull()?.shownAt ?: Long.MIN_VALUE) + 1)
+        val id = "j-${shownAt.toString(36)}-${UUID.randomUUID().toString().take(6)}"
+        val record = JourneyRecord(id, title, shownAt, steps, root)
+        write(file(id)!!, format.encodeToString(record))
+        revision++
+        older.drop(LIMIT - 1).forEach { Files.deleteIfExists(file(it.id)!!) }
+        return record
+    }
+
+    @Synchronized
+    fun get(id: String): JourneyRecord? = file(id)?.let(::read)
+
+    @Synchronized
+    fun delete(id: String): Boolean {
+        val file = file(id) ?: return false
+        if (!Files.deleteIfExists(file)) return false
+        revision++
+        if (lastShownId() == id) Files.deleteIfExists(pointer)
+        return true
+    }
+
+    /**
+     * Remembers that the entry [id] is the one shown now.
+     *
+     * @param order calls with a lower number than an earlier one come too late and are ignored
+     */
+    @Synchronized
+    fun markShown(id: String, order: Long) {
+        if (order < marked || get(id) == null) return
+        marked = order
+        write(pointer, id)
+    }
+
+    /** Null if nothing was shown yet or the entry shown last has been deleted. */
+    @Synchronized
+    fun lastShownId(): String? = try {
+        pointer.readText().trim().takeIf { file(it)?.let(Files::exists) == true }
+    } catch (_: NoSuchFileException) {
+        null
+    } catch (e: IOException) {
+        LOG.warn("Cannot read $pointer", e)
+        null
+    }
+
+    /** Writes the entry [id] to [target]; false if there is no such entry. */
+    @Synchronized
+    fun export(id: String, target: Path): Boolean {
+        val record = get(id) ?: return false
+        target.writeText(format.encodeToString(record))
+        return true
+    }
+
+    private val pointer: Path get() = directory.resolve("last-shown")
+
+    /** Null for anything but an id of this class's making, so that no id leads out of [directory]. */
+    private fun file(id: String): Path? = if (ID.matches(id)) directory.resolve("$id.json") else null
+
+    private fun records(): List<JourneyRecord> {
+        if (!Files.isDirectory(directory)) return emptyList()
+        val files = Files.list(directory).use { stream ->
+            stream.filter { it.extension == "json" && ID.matches(it.nameWithoutExtension) }.toList()
+        }
+        return files.mapNotNull(::read).sortedByDescending { it.shownAt }
+    }
+
+    private fun read(file: Path): JourneyRecord? = try {
+        // The file name is what identifies an entry.
+        format.decodeFromString<JourneyRecord>(file.readText()).copy(id = file.nameWithoutExtension)
+    } catch (_: NoSuchFileException) {
+        null
+    } catch (e: IOException) {
+        LOG.warn("Cannot read $file", e)
+        null
+    } catch (e: IllegalArgumentException) {
+        LOG.warn("Not a journey: $file", e)
+        null
+    }
+
+    /** Replaces [file] in one step, so that a crash never leaves half of it. */
+    private fun write(file: Path, text: String) {
+        Files.createDirectories(directory)
+        val temporary = Files.createTempFile(directory, "write", ".tmp")
+        try {
+            temporary.writeText(text)
+            Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+    }
+
+    class ImportException(message: String) : Exception(message)
+
+    companion object {
+        const val LIMIT = 30
+        private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024
+        private val ID = Regex("j-[0-9a-z]+-[0-9a-f]+")
+        private val LOG = logger<JourneyHistory>()
+        private val format = Json {
+            ignoreUnknownKeys = true
+            explicitNulls = false
+            prettyPrint = true
+        }
+
+        /** Reads an exported journey, or a bare `show_journey` input. */
+        fun readInput(file: Path): JourneyInput {
+            val input = try {
+                if (file.fileSize() > MAX_IMPORT_BYTES) throw ImportException("The file is larger than 20 MB")
+                format.decodeFromString<JourneyInput>(file.readText().removePrefix("﻿"))
+            } catch (e: IOException) {
+                throw ImportException("Cannot read the file: ${e.message}")
+            } catch (e: SerializationException) {
+                throw ImportException("Not a journey: ${e.message?.lineSequence()?.firstOrNull()}")
+            }
+            if (input.title.isBlank()) throw ImportException("The journey has a blank title")
+            if (input.steps.isEmpty()) throw ImportException("The journey has no steps")
+            return input
+        }
+    }
+}

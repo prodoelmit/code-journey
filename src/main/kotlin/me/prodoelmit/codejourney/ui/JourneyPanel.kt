@@ -23,23 +23,28 @@ import java.net.URL
 import java.util.Collections
 import java.util.Dictionary
 import java.util.Enumeration
+import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import javax.swing.event.HyperlinkEvent
 
-/** One scrolling page with the project's current journey. */
-class JourneyPanel(project: Project, parent: Disposable) : JBPanelWithEmptyText(BorderLayout()) {
+/** The history picker above one scrolling page with the shown journey. */
+class JourneyPanel(project: Project, parent: Disposable) : JPanel(BorderLayout()) {
     private val service = project.service<JourneyService>()
     private val pane = JourneyPane.create {
         imageResolverFactory { JourneyImages(service) }
         extensions(ExtendableHTMLViewFactory.Extensions.FIT_TO_WIDTH_IMAGES)
     }
     private val scrollPane = JBScrollPane(pane)
+    private val page = JBPanelWithEmptyText(BorderLayout())
     private var rendered: Journey? = null
 
     init {
         Disposer.register(parent, pane)
-        emptyText.text = "No journey yet"
-        emptyText.appendLine("Ask an agent connected to the IDE's MCP server to show_journey")
+        page.emptyText.text = "No journey yet"
+        page.emptyText.appendLine("Ask an agent connected to the IDE's MCP server to show_journey")
+        val historyBar = HistoryBar(project, service)
+        add(historyBar, BorderLayout.NORTH)
+        add(page, BorderLayout.CENTER)
         pane.isEditable = false
         pane.border = JBUI.Borders.empty(8)
         pane.addHyperlinkListener { event ->
@@ -54,12 +59,24 @@ class JourneyPanel(project: Project, parent: Disposable) : JBPanelWithEmptyText(
         val bus = ApplicationManager.getApplication().messageBus.connect(parent)
         bus.subscribe(EditorColorsManager.TOPIC, EditorColorsListener { service.restyle() })
         bus.subscribe(LafManagerListener.TOPIC, LafManagerListener { service.restyle() })
-        service.addListener(parent) { render(service.journey) }
+        service.addListener(parent) {
+            historyBar.update()
+            render(service.journey)
+        }
+        historyBar.update()
         render(service.journey)
+        service.restore()
     }
 
     private fun render(journey: Journey?) {
-        if (journey == null) return
+        if (journey == null) {
+            if (rendered == null) return
+            rendered = null
+            page.remove(scrollPane)
+            page.revalidate()
+            page.repaint()
+            return
+        }
         // Rendering the same journey again only updates marks and colours: keep the reading position.
         val position = if (journey === rendered) scrollPane.verticalScrollBar.value else null
         rendered = journey
@@ -70,9 +87,9 @@ class JourneyPanel(project: Project, parent: Disposable) : JBPanelWithEmptyText(
         } else {
             SwingUtilities.invokeLater { scrollPane.verticalScrollBar.value = position }
         }
-        if (scrollPane.parent == null) add(scrollPane, BorderLayout.CENTER)
-        revalidate()
-        repaint()
+        if (scrollPane.parent == null) page.add(scrollPane, BorderLayout.CENTER)
+        page.revalidate()
+        page.repaint()
     }
 
     private fun views(journey: Journey): List<StepView> = journey.steps.mapIndexed { index, step ->
