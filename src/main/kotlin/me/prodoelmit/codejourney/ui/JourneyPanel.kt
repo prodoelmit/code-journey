@@ -9,9 +9,6 @@ import com.intellij.openapi.editor.colors.EditorColorsListener
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
-import com.intellij.ui.components.JBHtmlPane
-import com.intellij.ui.components.JBHtmlPaneConfiguration
-import com.intellij.ui.components.JBHtmlPaneStyleConfiguration
 import com.intellij.ui.components.JBPanelWithEmptyText
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.ExtendableHTMLViewFactory
@@ -32,13 +29,10 @@ import javax.swing.event.HyperlinkEvent
 /** One scrolling page with the project's current journey. */
 class JourneyPanel(project: Project, parent: Disposable) : JBPanelWithEmptyText(BorderLayout()) {
     private val service = project.service<JourneyService>()
-    private val pane = JBHtmlPane(
-        JBHtmlPaneStyleConfiguration.builder().build(),
-        JBHtmlPaneConfiguration.builder()
-            .imageResolverFactory { JourneyImages(service) }
-            .extensions(ExtendableHTMLViewFactory.Extensions.FIT_TO_WIDTH_IMAGES)
-            .build(),
-    )
+    private val pane = JourneyPane.create {
+        imageResolverFactory { JourneyImages(service) }
+        extensions(ExtendableHTMLViewFactory.Extensions.FIT_TO_WIDTH_IMAGES)
+    }
     private val scrollPane = JBScrollPane(pane)
     private var rendered: Journey? = null
 
