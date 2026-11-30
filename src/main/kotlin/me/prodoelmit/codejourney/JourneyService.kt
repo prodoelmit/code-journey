@@ -18,6 +18,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindowManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.prodoelmit.codejourney.model.JourneyLink
@@ -118,16 +119,19 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         val match = found.match
             ?: return ResolvedLink(link, LinkStatus.UNRESOLVED, link.line, found.failure, null)
         val status = when {
-            match.kind == MatchKind.FUZZY -> LinkStatus.FUZZY
+            match.kind == MatchKind.FUZZY || match.kind == MatchKind.PARTIAL -> LinkStatus.FUZZY
             match.ambiguous -> LinkStatus.AMBIGUOUS
             else -> LinkStatus.OK
         }
         val message = when (status) {
-            LinkStatus.FUZZY -> "Only an approximate match of the anchor" +
-                if (match.candidates > 1) ", one of ${match.candidates} similar places" else ""
+            LinkStatus.FUZZY -> if (match.kind == MatchKind.PARTIAL) {
+                "The anchor only occurs inside a longer identifier"
+            } else {
+                "Only an approximate match of the anchor"
+            } + if (match.candidates > 1) ", one of ${match.candidates} similar places" else ""
 
-            LinkStatus.AMBIGUOUS -> "The anchor matches ${match.candidates} lines; picked line ${match.line}. " +
-                "Use a longer anchor or a closer line hint"
+            LinkStatus.AMBIGUOUS -> "The anchor matches ${match.candidates} lines and the line hint does not " +
+                "single one out; picked line ${match.line}. Use a longer anchor or a closer line hint"
 
             else -> null
         }
@@ -167,9 +171,18 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
                 FileDocumentManager.getInstance().getDocument(file)
                     ?.let { Snapshot(it, it.immutableCharSequence, it.modificationStamp) }
             } ?: return Found(null, null, "Not a text file")
-            val match = withContext(Dispatchers.Default) {
-                AnchorResolver.resolve(snapshot.text, anchor, lineHint)
-            } ?: return Found(null, null, if (anchor.isBlank()) "Empty anchor" else "Anchor not found in the file")
+            val search = withContext(Dispatchers.Default) {
+                AnchorResolver.search(snapshot.text, anchor, lineHint) { ensureActive() }
+            }
+            val match = search.match ?: return Found(
+                null,
+                null,
+                when {
+                    anchor.isBlank() -> "Empty anchor"
+                    search.gaveUp -> "Anchor not found verbatim, and the approximate search stopped at its cost limit"
+                    else -> "Anchor not found in the file"
+                },
+            )
             val marker = readAction {
                 if (snapshot.document.modificationStamp != snapshot.stamp) null
                 else snapshot.document.createRangeMarker(match.startOffset, match.endOffset)

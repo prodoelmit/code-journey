@@ -4,8 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CancellationException
 
 class AnchorResolverTest {
     private val source = """
@@ -169,5 +171,119 @@ class AnchorResolverTest {
         val line = "a".repeat(AnchorResolver.MAX_ANCHOR_LENGTH)
         val match = find(line + "zzz", null, "first\n$line\n")
         assertEquals(2, match.line)
+    }
+
+    @Test
+    fun anchorInsideALongerIdentifierLosesToAWholeOne() {
+        val match = find("get()", 1, "widget()\n\n\n\nget()\n")
+        assertEquals(MatchKind.EXACT, match.kind)
+        assertEquals(5, match.line)
+        assertEquals(1, match.candidates)
+    }
+
+    @Test
+    fun wholeNormalisedMatchBeatsExactMatchInsideAnIdentifier() {
+        val match = find("get( x )", 1, "widget( x )\nget(x)\n")
+        assertEquals(MatchKind.NORMALIZED, match.kind)
+        assertEquals(2, match.line)
+    }
+
+    @Test
+    fun matchOnlyInsideALongerIdentifierIsNotReportedAsExact() {
+        val match = find("get()", 1, "widget()\n")
+        assertEquals(1, match.line)
+        assertEquals(MatchKind.PARTIAL, match.kind)
+    }
+
+    @Test
+    fun anchorCutByTheLengthLimitStaysExact() {
+        val line = "a".repeat(AnchorResolver.MAX_ANCHOR_LENGTH + 10)
+        assertEquals(MatchKind.EXACT, find(line, null, "first\n$line\n").kind)
+    }
+
+    @Test
+    fun hintFarFromEveryRepeatIsAmbiguous() {
+        val match = find("}", 9999, "}\nx\ny\n}\n")
+        assertEquals(4, match.line)
+        assertTrue(match.ambiguous)
+        assertEquals(2, match.candidates)
+    }
+
+    @Test
+    fun hintDecidesBetweenRepeatsOnlyWithinTheAllowedDrift() {
+        val text = "go()\n" + "x\n".repeat(99) + "go()\n"
+        assertFalse(find("go()", 121, text).ambiguous)
+        assertTrue(find("go()", 122, text).ambiguous)
+    }
+
+    @Test
+    fun fuzzyFindsAOneLineAnchorThatTheFileWraps() {
+        val text = "fun total() {\n    val result = service.computeTotals(\n" +
+            "        orders,\n        discounts,\n    )\n}\n"
+        val match = find("val result = service.computeTotals(orders, discoutns)", 2, text)
+        assertEquals(MatchKind.FUZZY, match.kind)
+        assertEquals(2, match.line)
+        assertFalse(match.ambiguous)
+    }
+
+    @Test
+    fun fuzzySkipsAnExtraLineBetweenTheAnchorLines() {
+        val text = "setup()\nconnection.open(hostName, portNumber)\n" +
+            "// authenticate with the freshly issued token\nconnection.authenticate(userToken)\n"
+        val match = find("connection.open(hostName, portNumber)\nconnection.authenticate(userToken)", 2, text)
+        assertEquals(MatchKind.FUZZY, match.kind)
+        assertEquals(2, match.line)
+        assertTrue(match.matched(text).endsWith("(userToken)"))
+    }
+
+    @Test
+    fun fuzzyDoesNotSkipLinesInsideAnAnchorLine() {
+        val text = "connection.open(hostName,\n// something long and unrelated in here\nportNumber)\n"
+        assertNull(AnchorResolver.resolve(text, "connection.open(hostName, portNumber)", 1))
+    }
+
+    @Test
+    fun cancellationAbortsTheFuzzySearch() {
+        val text = "connection.open(hostName, portNumber)\n".repeat(5_000)
+        var checks = 0
+        assertThrows(CancellationException::class.java) {
+            AnchorResolver.search(text, "connection.open(hostNme, portNumber)", null) {
+                if (++checks > 100) throw CancellationException()
+            }
+        }
+        assertEquals(101, checks)
+    }
+
+    @Test
+    fun fuzzySearchReportsThatItGaveUp() {
+        val text = "connection.open(hostName, portNumber)\n".repeat(100_000)
+        val anchor = "connection.open(hostNme, portNumber) // " + "retry ".repeat(60)
+        assertFalse(AnchorResolver.search(source, anchor).gaveUp)
+        assertTrue(AnchorResolver.search(text, anchor.take(40)).gaveUp)
+    }
+
+    @Test
+    fun fuzzySearchCoversTheLinesNearTheHintBeforeGivingUp() {
+        val text = "connection.open(hostName, portNumber)\n".repeat(100_000)
+        val search = AnchorResolver.search(text, "connection.open(hostNme, portNumber)", 90_000)
+        assertTrue(search.gaveUp)
+        assertEquals(90_000, search.match?.line)
+    }
+
+    @Test(timeout = 20_000)
+    fun fuzzySearchOfALargeFileIsFast() {
+        val target = (1..10).map { "    handler$it.process(request, response, context$it)" }
+        // The same characters in another order: a character count cannot tell these lines from the target.
+        val filler = buildString {
+            var i = 0
+            while (length < 1_500_000) append(target[i++ % target.size].reversed().trimEnd()).append('\n')
+        }
+        val text = filler + target.joinToString("\n") + "\n"
+        val anchor = target.joinToString("\n").replace("process", "proces")
+        val started = System.nanoTime()
+        val match = find(anchor, null, text)
+        val millis = (System.nanoTime() - started) / 1_000_000
+        assertEquals(filler.count { it == '\n' } + 1, match.line)
+        assertTrue("took $millis ms", millis < 1_500)
     }
 }
