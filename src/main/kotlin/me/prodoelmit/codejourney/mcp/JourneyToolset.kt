@@ -14,6 +14,9 @@ import me.prodoelmit.codejourney.model.JourneyStep
 class JourneyToolset : McpToolset {
     override fun isExperimental(): Boolean = false
 
+    // Otherwise the tool is router-only by default: callable through `execute_tool`, absent from the tool list.
+    override fun alwaysIncluded(): Boolean = true
+
     @McpTool
     @McpDescription(
         description = """

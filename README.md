@@ -30,7 +30,7 @@ JAVA_HOME=~/Applications/CLion.app/Contents/jbr/Contents/Home ./gradlew test bui
 ```
 
 Install `build/distributions/code-journey-*.zip` with *Settings | Plugins | Install Plugin from Disk*,
-and enable the MCP server in *Settings | Tools | MCP Server*.
+confirm with *Apply* (restart if asked), and enable the MCP server in *Settings | Tools | MCP Server*.
 
 ## Limits
 
