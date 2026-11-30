@@ -73,6 +73,20 @@ class JourneyHtmlTest {
     }
 
     @Test
+    fun stepNumberIsNotAddedToATitleThatHasOne() {
+        fun heading(title: String?) = JourneyHtml.blocks("T", listOf(StepView(title, "x", emptyList())))
+            .filterIsInstance<Block.Heading>().last().text
+
+        for (numbered in listOf("0. The symptom", "2) Cause", "3: Fix", "4 - Check", "1.2 Detail", "1.2. Detail")) {
+            assertEquals(numbered, heading(numbered))
+        }
+        for (plain in listOf("The symptom", "2 callers disagree", "3D view", "64-bit offsets", "2.5x slower")) {
+            assertEquals("1. $plain", heading(plain))
+        }
+        assertEquals("1.", heading(null))
+    }
+
+    @Test
     fun hrefRoundTrip() {
         assertEquals(Target(TargetKind.LINK, 3, 4),JourneyHtml.parseHref(JourneyHtml.href(3, 4)))
         assertNull(JourneyHtml.parseHref("https://example.com"))

@@ -41,6 +41,9 @@ object JourneyHtml {
     private const val MARK = '\u0001'
     private val PLACEHOLDER = Regex("$MARK(fence|image):(\\d+)$MARK")
 
+    /** "0. Title", "2) Title", "3 - Title", "1.2 Title"; not a title that merely counts, as "2 callers". */
+    private val OWN_NUMBER = Regex("""^(?:\d+(?:\.\d+)*(?:[.):]|\s*[-–—])|\d+(?:\.\d+)+)(?:\s|$)""")
+
     /** Readable on both light and dark backgrounds. */
     private const val BROKEN_COLOR = "#DB5C5C"
     private const val DOUBTFUL_COLOR = "#C4841D"
@@ -119,8 +122,7 @@ object JourneyHtml {
     fun blocks(title: String, steps: List<StepView>): List<Block> = buildList {
         add(Block.Heading(2, title))
         steps.forEachIndexed { stepIndex, step ->
-            val heading = step.title?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
-            add(Block.Heading(3, "${stepIndex + 1}.$heading"))
+            add(Block.Heading(3, stepHeading(stepIndex + 1, step.title)))
             add(Block.Prose(prose(step, stepIndex)))
             step.code.forEachIndexed { index, code ->
                 add(codeBlock(href(Target(TargetKind.CODE, stepIndex, index)), code))
@@ -141,6 +143,16 @@ object JourneyHtml {
                     ),
                 )
             }
+        }
+    }
+
+    /** The [number] is left out where the [title] brings its own. */
+    private fun stepHeading(number: Int, title: String?): String {
+        val text = title?.trim().orEmpty()
+        return when {
+            text.isEmpty() -> "$number."
+            OWN_NUMBER.containsMatchIn(text) -> text
+            else -> "$number. $text"
         }
     }
 

@@ -1,23 +1,13 @@
 package me.prodoelmit.codejourney.ui
 
-import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.JBUI
 import me.prodoelmit.codejourney.model.LinkStatus
-import java.awt.Rectangle
-import java.awt.Shape
-import java.awt.image.BufferedImage
 import javax.swing.text.View
 import javax.swing.text.html.CSS
 
 /** Lays the page out in the tool window's pane and measures the space under every code block. */
 class CodeSpacingTest : BasePlatformTestCase() {
-    private class Box(val view: View, val bounds: Rectangle) {
-        val name: String get() = view.element.name
-        val text: String
-            get() = view.document.getText(view.startOffset, view.endOffset - view.startOffset).trim()
-    }
-
     fun testEveryCodeBlockIsSeparatedFromWhatFollows() {
         val excerpt = CodeView("a.cpp", null, 1, 2, StyledCode.plain("excerpt\nexcerpt"), emptyList())
         val diff = DiffView("a.cpp", null, "r", emptyList(), StyledCode.diff("+a\n-b", DiffPalette("#113311", "#331111")))
@@ -42,7 +32,7 @@ class CodeSpacingTest : BasePlatformTestCase() {
             StepView(null, "end", emptyList()),
         )
 
-        val boxes = layOut(JourneyHtml.render("Title", steps))
+        val boxes = PageLayout.of(JourneyHtml.render("Title", steps), WIDTH).boxes
 
         val code = boxes.filter { it.name == "pre" || it.view.attribute("class") == "code-block" }
             // The <pre> inside a box is spaced by the box.
@@ -58,29 +48,6 @@ class CodeSpacingTest : BasePlatformTestCase() {
             assertNotNull("Nothing follows $where", next)
             val space = next!! - (lastLine.bounds.y + lastLine.bounds.height)
             assertTrue("$space px under $where", space >= gap)
-        }
-    }
-
-    /** Every view of the page in document order, parents first. */
-    private fun layOut(html: String): List<Box> {
-        val pane = JourneyPane.create()
-        try {
-            pane.text = html
-            pane.setSize(WIDTH, 100_000)
-            val height = pane.preferredSize.height
-            pane.setSize(WIDTH, height)
-            val graphics = BufferedImage(WIDTH, height, BufferedImage.TYPE_INT_RGB).createGraphics()
-            pane.paint(graphics)
-            graphics.dispose()
-            val boxes = mutableListOf<Box>()
-            fun walk(view: View, shape: Shape) {
-                boxes += Box(view, shape.bounds)
-                for (i in 0 until view.viewCount) view.getChildAllocation(i, shape)?.let { walk(view.getView(i), it) }
-            }
-            walk(pane.ui.getRootView(pane), Rectangle(0, 0, WIDTH, height))
-            return boxes
-        } finally {
-            Disposer.dispose(pane)
         }
     }
 
