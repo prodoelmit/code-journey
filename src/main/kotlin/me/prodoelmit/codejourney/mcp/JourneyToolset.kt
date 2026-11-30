@@ -24,7 +24,8 @@ class JourneyToolset : McpToolset {
         |ordered steps of markdown prose with clickable links into the code. Use it to explain how code
         |works or to trace a flow, instead of listing file paths in chat. Each call replaces the previous journey.
         |A link is located by its `anchor`, a snippet copied verbatim from the file; `line` is only a hint.
-        |The result lists links that could not be located reliably.
+        |The result gives the line every link resolved to, and lists the links that could not be located
+        |reliably and the inline citations that point at no link.
         """,
     )
     suspend fun show_journey(

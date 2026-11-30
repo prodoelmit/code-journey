@@ -23,6 +23,31 @@ class JourneyHtmlTest {
     }
 
     @Test
+    fun deadCitationsAreReportedAndMarked() {
+        val text = "[zero](link:0) [one](link:1) [two](link:two) [again](link:0) `[code](link:9)`"
+        assertEquals(listOf("link:0", "link:two"), JourneyHtml.deadReferences(text, 1))
+        val html = render(text, listOf(link()))
+        assertTrue(html, Regex("<a href=\"link:0\"><span style=\"color: #\\w+\">&#10007; zero</span></a>") in html)
+        assertEquals("Dead link: this step has no link:0", JourneyHtml.tooltip("link:0", emptyList()))
+    }
+
+    @Test
+    fun doubtfulLinksAreMarkedInProseAndListAndExplainedOnHover() {
+        val links = listOf(
+            LinkView("src/Foo.kt", null, 12, LinkStatus.UNRESOLVED, "Anchor not found in the file"),
+            LinkView("src/Bar.kt", null, 3, LinkStatus.AMBIGUOUS, "Two lines"),
+        )
+        val html = render("[a](link:1) [b](link:2)", links)
+        assertTrue(html, Regex("link/0/0\"><span style=\"color: #\\w+\">&#10007; a</span>") in html)
+        assertTrue(html, Regex("link/0/1\"><span style=\"color: #\\w+\">&#9888; b</span>") in html)
+        assertTrue(html, html.contains("&#10007; Foo.kt</span></a>"))
+        assertTrue(html, html.contains("&#9888; Bar.kt:3</span></a>"))
+        val steps = listOf(StepView(null, "", links + link()))
+        assertEquals("Unresolved: Anchor not found in the file", JourneyHtml.tooltip(JourneyHtml.href(0, 0), steps))
+        assertNull(JourneyHtml.tooltip(JourneyHtml.href(0, 2), steps))
+    }
+
+    @Test
     fun markdownIsRendered() {
         val html = render("**bold** and `code`")
         assertTrue(html, html.contains("<strong>bold</strong>"))

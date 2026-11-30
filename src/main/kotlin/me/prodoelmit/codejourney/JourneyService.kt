@@ -11,7 +11,9 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.MessageType
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
@@ -24,11 +26,10 @@ import kotlinx.coroutines.withContext
 import me.prodoelmit.codejourney.model.JourneyLink
 import me.prodoelmit.codejourney.model.JourneyResult
 import me.prodoelmit.codejourney.model.JourneyStep
-import me.prodoelmit.codejourney.model.LinkProblem
 import me.prodoelmit.codejourney.model.LinkStatus
-import me.prodoelmit.codejourney.resolve.AnchorMatch
+import me.prodoelmit.codejourney.model.journeyResult
 import me.prodoelmit.codejourney.resolve.AnchorResolver
-import me.prodoelmit.codejourney.resolve.MatchKind
+import me.prodoelmit.codejourney.resolve.LinkOutcome
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -36,10 +37,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** A link of the shown journey together with what is currently known about its target. */
 class ResolvedLink(
     val link: JourneyLink,
-    val status: LinkStatus,
-    /** 1-based line the link opens at. */
-    val line: Int?,
-    val message: String?,
+    /** Replaced when the link has to be located again; written on the EDT only. */
+    @Volatile var outcome: LinkOutcome,
     /** Follows the matched text through later edits. */
     @Volatile var marker: RangeMarker?,
 )
@@ -62,7 +61,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
 
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
-    /** [listener] runs on the EDT whenever [journey] is replaced, until [parent] is disposed. */
+    /** [listener] runs on the EDT whenever [journey] or a link of it changes, until [parent] is disposed. */
     fun addListener(parent: Disposable, listener: () -> Unit) {
         listeners.add(listener)
         Disposer.register(parent) { listeners.remove(listener) }
@@ -78,20 +77,47 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
             listeners.forEach { it() }
             ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate(null, false)
         }
-        return report(shown)
+        return journeyResult(steps, links.map { step -> step.map { it.outcome } })
     }
 
+    /** Opens the link and says so if the place is not certainly the intended one. */
     fun navigate(target: ResolvedLink) {
-        val root = journey?.root
+        val shown = journey ?: return
         scope.launch {
-            val file = locate(target.link.file, root) ?: return@launch
-            var marker = target.marker?.takeIf { it.isValid && FileDocumentManager.getInstance().getFile(it.document) == file }
-            if (marker == null) {
-                marker = find(file, target.link.anchor, target.line ?: target.link.line).marker
-                target.marker = marker
+            val file = locate(target.link.file, shown.root)
+            var marker: RangeMarker? = null
+            val outcome = if (file == null) {
+                LinkOutcome.FILE_NOT_FOUND
+            } else {
+                marker = target.marker
+                    ?.takeIf { it.isValid && FileDocumentManager.getInstance().getFile(it.document) == file }
+                if (marker != null) {
+                    target.outcome
+                } else {
+                    val previous = target.outcome
+                    // The line of an unresolved link says nothing new about where to search.
+                    val known = previous.line.takeIf { previous.status != LinkStatus.UNRESOLVED }
+                    val found = find(file, target.link.anchor, known ?: target.link.line)
+                    marker = found.marker
+                    target.marker = marker
+                    previous.relocated(found.outcome)
+                }
             }
-            withContext(Dispatchers.EDT) { open(file, marker, target.line ?: target.link.line) }
+            withContext(Dispatchers.EDT) {
+                if (target.outcome != outcome) {
+                    target.outcome = outcome
+                    if (journey === shown) listeners.forEach { it() }
+                }
+                if (file != null) open(file, marker, outcome.line ?: target.link.line)
+                outcome.clickNotice(target.link)?.let(::warn)
+            }
         }
+    }
+
+    /** Shows a warning balloon at the tool window. EDT only. */
+    fun warn(message: String) {
+        ToolWindowManager.getInstance(project)
+            .notifyByBalloon(TOOL_WINDOW_ID, MessageType.WARNING, StringUtil.escapeXmlEntities(message))
     }
 
     private fun open(file: VirtualFile, marker: RangeMarker?, fallbackLine: Int?) {
@@ -113,29 +139,9 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
     }
 
     private suspend fun resolve(link: JourneyLink, root: String?): ResolvedLink {
-        val file = locate(link.file, root)
-            ?: return ResolvedLink(link, LinkStatus.FILE_NOT_FOUND, link.line, "No such file", null)
+        val file = locate(link.file, root) ?: return ResolvedLink(link, LinkOutcome.FILE_NOT_FOUND, null)
         val found = find(file, link.anchor, link.line)
-        val match = found.match
-            ?: return ResolvedLink(link, LinkStatus.UNRESOLVED, link.line, found.failure, null)
-        val status = when {
-            match.kind == MatchKind.FUZZY || match.kind == MatchKind.PARTIAL -> LinkStatus.FUZZY
-            match.ambiguous -> LinkStatus.AMBIGUOUS
-            else -> LinkStatus.OK
-        }
-        val message = when (status) {
-            LinkStatus.FUZZY -> if (match.kind == MatchKind.PARTIAL) {
-                "The anchor only occurs inside a longer identifier"
-            } else {
-                "Only an approximate match of the anchor"
-            } + if (match.candidates > 1) ", one of ${match.candidates} similar places" else ""
-
-            LinkStatus.AMBIGUOUS -> "The anchor matches ${match.candidates} lines and the line hint does not " +
-                "single one out; picked line ${match.line}. Use a longer anchor or a closer line hint"
-
-            else -> null
-        }
-        return ResolvedLink(link, status, match.line, message, found.marker)
+        return ResolvedLink(link, found.outcome, found.marker)
     }
 
     private suspend fun locate(path: String, root: String?): VirtualFile? = withContext(Dispatchers.IO) {
@@ -159,56 +165,30 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         file.takeIf { it.isValid && !it.isDirectory }
     }
 
-    private class Found(val match: AnchorMatch?, val marker: RangeMarker?, val failure: String?)
+    private class Found(val outcome: LinkOutcome, val marker: RangeMarker?)
 
-    private class Snapshot(val document: Document, val text: CharSequence, val stamp: Long)
+    private class Snapshot(val document: Document, val text: CharSequence, val stamp: Long, val lineCount: Int)
 
     /** Matches outside of the read lock and retries if the document changes meanwhile. */
     private suspend fun find(file: VirtualFile, anchor: String, lineHint: Int?): Found {
-        if (file.length > MAX_FILE_BYTES) return Found(null, null, "File is larger than 5 MB")
+        if (file.length > MAX_FILE_BYTES) return Found(LinkOutcome.unsearched("File is larger than 5 MB"), null)
         repeat(RESOLVE_ATTEMPTS) {
             val snapshot = readAction {
                 FileDocumentManager.getInstance().getDocument(file)
-                    ?.let { Snapshot(it, it.immutableCharSequence, it.modificationStamp) }
-            } ?: return Found(null, null, "Not a text file")
+                    ?.let { Snapshot(it, it.immutableCharSequence, it.modificationStamp, it.lineCount) }
+            } ?: return Found(LinkOutcome.unsearched("Not a text file"), null)
             val search = withContext(Dispatchers.Default) {
                 AnchorResolver.search(snapshot.text, anchor, lineHint) { ensureActive() }
             }
-            val match = search.match ?: return Found(
-                null,
-                null,
-                when {
-                    anchor.isBlank() -> "Empty anchor"
-                    search.gaveUp -> "Anchor not found verbatim, and the approximate search stopped at its cost limit"
-                    else -> "Anchor not found in the file"
-                },
-            )
+            val outcome = LinkOutcome.of(search, anchor, lineHint, snapshot.lineCount)
+            val match = search.match ?: return Found(outcome, null)
             val marker = readAction {
                 if (snapshot.document.modificationStamp != snapshot.stamp) null
                 else snapshot.document.createRangeMarker(match.startOffset, match.endOffset)
             }
-            if (marker != null) return Found(match, marker, null)
+            if (marker != null) return Found(outcome, marker)
         }
-        return Found(null, null, "File kept changing while the anchor was being located")
-    }
-
-    private fun report(shown: Journey): JourneyResult {
-        val problems = shown.links.flatMapIndexed { step, links ->
-            links.mapIndexedNotNull { index, resolved ->
-                if (resolved.status == LinkStatus.OK) return@mapIndexedNotNull null
-                LinkProblem(
-                    step = step + 1,
-                    link = index + 1,
-                    file = resolved.link.file,
-                    anchor = resolved.link.anchor,
-                    status = resolved.status.wireName,
-                    line = resolved.line,
-                    message = resolved.message.orEmpty(),
-                )
-            }
-        }
-        val total = shown.links.sumOf { it.size }
-        return JourneyResult(total_links = total, resolved = total - problems.size, problems = problems)
+        return Found(LinkOutcome.unsearched("File kept changing while the anchor was being located"), null)
     }
 
     companion object {
