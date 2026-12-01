@@ -1,6 +1,6 @@
 ---
 name: code-journey
-description: Show a code walkthrough in the IDE's Code Journey tool window and answer the questions the user asks there. Use after show_journey, when the user says "check questions", or when a question feed line arrives.
+description: Show a code walkthrough in the IDE's Code Journey tool window and answer the questions the user asks there. Use after show_journey, when the user asks you to watch or check questions, or when a question feed line arrives.
 ---
 
 # Code Journey questions
@@ -11,8 +11,8 @@ with `answer_question`. These are tools of the IDE's MCP server, as is `show_jou
 
 ## Feed
 
-Take the path from `question_feed` in the result of `show_journey`, `reopen_journey`, `list_journeys` or
-`get_questions`. It is `~/.code-journey/feed/<key>.jsonl`, `<key>` being the first 16 hex digits of the
+Take the path from `question_feed` in the result of `get_questions` or `list_journeys`, which work before any
+`show_journey` (also in `show_journey` and `reopen_journey`). It is `~/.code-journey/feed/<key>.jsonl`, `<key>` being the first 16 hex digits of the
 SHA-256 of the IDE project directory's path: `printf %s "$PROJECT_DIR" | shasum -a 256 | cut -c1-16`
 (absolute path, no trailing slash). Prefer the path from a result: your directory may not be the project's.
 
@@ -24,21 +24,21 @@ A line holds ids only:
 
 ## Watch
 
-After your first `show_journey` of the session, start the **Monitor** tool with its longest timeout
+When you show a journey, or the user asks you to watch for questions (no journey of yours needed), start the **Monitor** tool with its longest timeout
 (`timeout_ms: 1800000`), description `Code Journey questions`, and this command, `FEED` replaced by the path:
 
 ```sh
 tail -n0 -F 'FEED' | grep --line-buffered '"question_id"'
 ```
 
-Run one such monitor per feed. Then call `get_questions` once, since `-n0` skips what was asked before,
-tell the user in one line that they can select text in Code Journey and ask (right-click, *Ask About
+Run one such monitor per feed. Then call `get_questions` once to get the path (if you have none) and to
+drain the questions pending now, since `-n0` skips what was asked before, and answer them. Tell the user in one line that they can select text in Code Journey and ask (right-click, *Ask About
 Selection*), and end your turn. Never poll or sleep waiting for questions.
 
 ## On a feed line
 
-1. Call `get_questions` (pending questions only by default). Answer those about journeys you showed in this
-   session, identified by `journey_id`; leave others to their session unless the user asks you to take them.
+1. Call `get_questions` (pending questions only by default). Answer all of them, whichever journey they are
+   about, including journeys shown by other sessions or earlier.
 2. Read the code at `file`, `start_line`–`end_line` (find it by `anchor` if the lines have moved; paths are
    relative to `root`, else to the project directory). `side: "before"` means removed lines of diff number
    `diff` of that step.
