@@ -25,6 +25,9 @@ enum class TargetKind(val segment: String) {
 
     /** The journey whose question the shown one answers. */
     PARENT("parent"),
+
+    /** The journey an editor question touches; the index counts questions. */
+    TOUCHED("touched"),
 }
 
 /**
@@ -133,9 +136,19 @@ object JourneyHtml {
             TargetKind.CODE -> step.code.getOrNull(target.index)?.problems?.let(::describe)
             TargetKind.DIFF -> step.diffs.getOrNull(target.index)?.problems?.let(::describe)
             TargetKind.IMAGE -> step.images.getOrNull(target.index)?.problem?.let { describe(listOf(it)) }
-            TargetKind.QUESTION, TargetKind.PROMPT, TargetKind.REPLY, TargetKind.PARENT -> null
+            TargetKind.QUESTION, TargetKind.PROMPT, TargetKind.REPLY, TargetKind.PARENT, TargetKind.TOUCHED -> null
         }
     }
+
+    /** The page of the Questions tab: the questions asked in the editor with their answers; the answers are units 0.. */
+    fun renderQuestions(questions: List<QuestionView>): String = html(
+        buildList {
+            add(Block.Heading(2, "Questions"))
+            questions.forEachIndexed { index, question ->
+                add(Block.Question(index, question, question.answer?.let { content(it, index) }.orEmpty()))
+            }
+        },
+    )
 
     private fun describe(problems: List<Problem>): String? =
         problems.takeIf { it.isNotEmpty() }?.joinToString("; ") { describe(it.status.wireName, it.message) }
@@ -280,6 +293,10 @@ object JourneyHtml {
                 append("<a href=\"").append(href(TargetKind.QUESTION)).append("\">")
                 append(mark(escape(view.location), status)).append("</a>")
             }
+        }
+        if (view.touches != null) {
+            append(" &middot; <a href=\"").append(href(TargetKind.TOUCHED)).append("\">")
+            append(escape(view.touches)).append("</a>")
         }
         append(" &middot; <a href=\"").append(href(TargetKind.PROMPT)).append("\">Copy as prompt</a></p>")
         val quoted = view.selected.split('\n')

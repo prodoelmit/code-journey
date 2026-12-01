@@ -30,7 +30,7 @@ class QuestionFeedTest {
     )
 
     private fun line(number: Int, project: String = "/some/project") =
-        """{"v":2,"question_id":"q-$number","project":"$project","journey_id":"j-abc-123","step":2,"asked_at":"1970-01-01T00:00:00Z"}"""
+        """{"v":2,"question_id":"q-$number","project":"$project","kind":"journey","journey_id":"j-abc-123","step":2,"asked_at":"1970-01-01T00:00:00Z"}"""
 
     private fun key(feed: QuestionFeed) =
         Files.readAttributes(feed.file, BasicFileAttributes::class.java).fileKey()
@@ -48,6 +48,19 @@ class QuestionFeedTest {
         assertEquals(first + line(2, "/other/project") + "\n", feed.file.readText())
         assertEquals(key, key(feed))
         assertEquals("questions.jsonl", feed.file.fileName.toString())
+    }
+
+    @Test
+    fun anEditorQuestionHasNoJourneyAndNoStep() {
+        val asked = Question(
+            "q-9", null, 0, QuestionSelection(SelectionKind.EDITOR, "secret selection", "src/a.cpp", 1, 1),
+            "secret question", 0,
+        )
+
+        assertEquals(
+            """{"v":2,"question_id":"q-9","project":"/p","kind":"editor","journey_id":null,"step":null,"asked_at":"1970-01-01T00:00:00Z"}""",
+            QuestionFeed.line(asked, "/p"),
+        )
     }
 
     @Test

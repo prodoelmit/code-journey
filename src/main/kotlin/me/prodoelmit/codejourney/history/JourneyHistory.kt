@@ -152,16 +152,34 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
         }
     }
 
-    /** The questions about every journey, oldest first; unreadable files are left out. */
+    /** The questions asked about code in the editor, which belong to no journey, oldest first. */
     @Synchronized
-    fun allQuestions(): List<Question> = records().flatMap {
+    fun editorQuestions(): List<Question> {
+        val file = editorFile
+        return try {
+            format.decodeFromString<QuestionFile>(file.readText()).questions.map { it.copy(journeyId = null) }
+        } catch (_: NoSuchFileException) {
+            emptyList()
+        } catch (e: IllegalArgumentException) {
+            throw IOException("Not a question file: $file", e)
+        }
+    }
+
+    /** The questions about every journey and those from the editor, oldest first; unreadable files are left out. */
+    @Synchronized
+    fun allQuestions(): List<Question> = (records().flatMap {
         try {
             questions(it.id)
         } catch (e: IOException) {
             LOG.warn("Cannot read the questions of ${it.id}", e)
             emptyList()
         }
-    }.sortedBy { it.askedAt }
+    } + try {
+        editorQuestions()
+    } catch (e: IOException) {
+        LOG.warn("Cannot read the editor questions", e)
+        emptyList()
+    }).sortedBy { it.askedAt }
 
     fun question(id: String): Question? = allQuestions().firstOrNull { it.id == id }
 
@@ -188,6 +206,25 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
         return question
     }
 
+    /**
+     * Saves a new question about [selection] of the editor; the question belongs to no journey.
+     * Only the newest [EDITOR_LIMIT] are kept, answered ones going first.
+     */
+    @Synchronized
+    fun askEditor(selection: QuestionSelection, text: String): Question {
+        val older = editorQuestions()
+        val askedAt = maxOf(clock(), (older.lastOrNull()?.askedAt ?: Long.MIN_VALUE) + 1)
+        val id = "q-${askedAt.toString(36)}-${UUID.randomUUID().toString().take(6)}"
+        val question = Question(id, null, 0, selection, text, askedAt)
+        var kept = older + question
+        while (kept.size > EDITOR_LIMIT) {
+            val dropped = kept.firstOrNull { it.status == QuestionStatus.ANSWERED } ?: kept.first()
+            kept = kept - dropped
+        }
+        writeEditor(kept)
+        return question
+    }
+
     /** Puts [answer] under the pending question [id]. */
     @Synchronized
     fun answer(id: String, answer: JourneyStep): Question {
@@ -196,13 +233,23 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
         return answered
     }
 
-    private fun replace(question: Question) = writeQuestions(
-        question.journeyId,
-        questions(question.journeyId).map { if (it.id == question.id) question else it },
-    )
+    private fun replace(question: Question) {
+        val journeyId = question.journeyId
+        if (journeyId == null) {
+            writeEditor(editorQuestions().map { if (it.id == question.id) question else it })
+        } else {
+            writeQuestions(journeyId, questions(journeyId).map { if (it.id == question.id) question else it })
+        }
+    }
 
     private fun writeQuestions(journeyId: String, questions: List<Question>) =
         write(questionFile(journeyId), format.encodeToString(QuestionFile(questions)))
+
+    private fun writeEditor(questions: List<Question>) =
+        write(editorFile, format.encodeToString(QuestionFile(questions)))
+
+    /** Not named like a journey's file, so that it is never taken for one. */
+    private val editorFile: Path get() = directory.resolve("editor.questions.json")
 
     private fun questionFile(journeyId: String): Path = directory.resolve("$journeyId.questions.json")
 
@@ -248,6 +295,7 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
 
     companion object {
         const val LIMIT = 30
+        const val EDITOR_LIMIT = 200
         private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024
         private val ID = Regex("j-[0-9a-z]+-[0-9a-f]+")
         private val LOG = logger<JourneyHistory>()

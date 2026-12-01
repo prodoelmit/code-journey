@@ -101,6 +101,7 @@ data class StepView(
  * @param locationStatus how well that code was found; null if there is nothing to open
  * @param answer null if pending or answered by a journey
  * @param replyTitle title of the journey that answers the question
+ * @param touches for an editor question, what journey step it lies in, as shown; null if it lies in none
  */
 data class QuestionView(
     val step: Int,
@@ -111,4 +112,5 @@ data class QuestionView(
     val locationStatus: LinkStatus? = null,
     val answer: StepView? = null,
     val replyTitle: String? = null,
+    val touches: String? = null,
 )

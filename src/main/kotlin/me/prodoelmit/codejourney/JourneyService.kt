@@ -37,12 +37,14 @@ import me.prodoelmit.codejourney.model.LinkStatus
 import me.prodoelmit.codejourney.questions.Question
 import me.prodoelmit.codejourney.questions.QuestionException
 import me.prodoelmit.codejourney.questions.QuestionFeed
+import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.model.StepReport
 import me.prodoelmit.codejourney.model.journeyResult
 import me.prodoelmit.codejourney.resolve.AnchorResolver
 import me.prodoelmit.codejourney.resolve.LinkOutcome
 import me.prodoelmit.codejourney.ui.PageSelection
+import java.awt.Image
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -59,6 +61,11 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
     /** The history, newest first, as last read. Written on the EDT only. */
     @Volatile
     var entries: List<JourneySummary> = emptyList()
+        private set
+
+    /** The questions asked about code in the editor, in the order asked. Written on the EDT only. */
+    @Volatile
+    var editorQuestions: List<ShownQuestion> = emptyList()
         private set
 
     val history = JourneyHistory(project.getProjectDataPath(HISTORY_DIRECTORY))
@@ -114,7 +121,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         val question = withContext(Dispatchers.IO) {
             history.ask(selection.journeyId, selection.step, selection.selection, text)
         }
-        refreshQuestions(question.journeyId)
+        question.journeyId?.let { refreshQuestions(it) }
         // Announced last: whoever hears of it finds it.
         val failure = withContext(Dispatchers.IO) { failureOf { project.basePath?.let { feed.append(question, it) } } }
         failure?.let {
@@ -123,6 +130,80 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
             }
         }
         return question
+    }
+
+    /**
+     * Saves a question about text of the code editor and announces it in the [feed]; it belongs to no journey.
+     * @param selection `kind` editor, with project-relative `file`, lines, anchor and language
+     * @param path of the file as the file system names it; with it the journey step the lines lie in is noted
+     */
+    suspend fun askEditor(selection: QuestionSelection, text: String, path: String? = null): Question {
+        val first = selection.startLine
+        val last = selection.endLine ?: first
+        val touched = if (path != null && first != null && last != null) touchedBy(path, first, last) else null
+        val noted = if (touched == null) selection else {
+            selection.copy(touchesJourney = touched.first, touchesStep = touched.second)
+        }
+        val saved = withContext(Dispatchers.IO) { history.askEditor(noted, text) }
+        refreshEditorQuestions()
+        val failure = withContext(Dispatchers.IO) { failureOf { project.basePath?.let { feed.append(saved, it) } } }
+        failure?.let {
+            withContext(Dispatchers.EDT) {
+                warn("The question is saved, but the agent cannot be told: $it. Use Copy as prompt.")
+            }
+        }
+        return saved
+    }
+
+    /** [askEditor] for the user interface: shows the Questions tab and says why a question could not be saved. */
+    fun submitEditor(selection: QuestionSelection, path: String?, text: String): Job = scope.launch {
+        val problem = try {
+            askEditor(selection, text, path)
+            null
+        } catch (e: IOException) {
+            LOG.warn("Cannot save the question", e)
+            e.message
+        }
+        withContext(Dispatchers.EDT) {
+            showQuestions()
+            problem?.let { warn("Cannot ask \"$text\": $it") }
+        }
+    }
+
+    /** Opens the tool window on its Questions tab. EDT only. */
+    fun showQuestions() {
+        val window = ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID) ?: return
+        window.show {
+            window.contentManager.contents.firstOrNull { it.displayName == QUESTIONS_TAB }
+                ?.let(window.contentManager::setSelectedContent)
+        }
+    }
+
+    /**
+     * The journey and step whose link or excerpt of the shown journey contains lines [first]..[last] of the file at
+     * [path]; null if none does.
+     */
+    suspend fun touchedBy(path: String, first: Int, last: Int): Pair<String, Int>? {
+        val shown = journey ?: return null
+        val id = shown.id ?: return null
+        val step = readAction {
+            val files = FileDocumentManager.getInstance()
+            shown.steps.indices.firstOrNull { step ->
+                val inCode = shown.blocks[step].code.any { code ->
+                    val from = code.firstLine
+                    val to = code.lastLine
+                    code.file?.path == path && from != null && to != null && first <= to && last >= from
+                }
+                inCode || shown.links[step].any { link ->
+                    val marker = link.marker?.takeIf { it.isValid } ?: return@any false
+                    val document = marker.document
+                    files.getFile(document)?.path == path &&
+                        document.getLineNumber(marker.startOffset) + 1 <= last &&
+                        document.getLineNumber(marker.endOffset) + 1 >= first
+                }
+            }
+        } ?: return null
+        return id to step + 1
     }
 
     /** [ask] for the user interface: says why a question could not be saved. */
@@ -149,7 +230,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
     suspend fun answer(id: String, answer: JourneyStep): Pair<Question, JourneyResult> {
         val (question, root) = withContext(Dispatchers.IO) {
             val question = history.pending(id)
-            question to history.get(question.journeyId)?.root
+            question to question.journeyId?.let(history::get)?.root
         }
         val shown = locate(answer, root)
         val report = journeyResult(
@@ -161,8 +242,45 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         )
         (shown.links + shown.blocks.code.map { it.target }).forEach { it.marker?.dispose() }
         val answered = withContext(Dispatchers.IO) { history.answer(id, answer) }
-        refreshQuestions(answered.journeyId)
+        answered.journeyId?.let { refreshQuestions(it) } ?: refreshEditorQuestions()
         return answered to report
+    }
+
+    /** What [selected] is about, located in the code: the file is relative to [root]; null if it is not about code. */
+    private suspend fun targetOf(selected: QuestionSelection, root: String?): ResolvedLink? {
+        val file = selected.file
+        val anchor = selected.anchor
+        // The removed lines of a diff are not in the file to be found.
+        return if (file == null || anchor == null || selected.side == "before") null
+        else resolve(JourneyLink(file, anchor, selected.startLine), root)
+    }
+
+    /** The questions asked in the editor, located in the code; what is [known] and unchanged is kept. */
+    private suspend fun locateEditorQuestions(known: List<ShownQuestion>): List<ShownQuestion> {
+        val saved = withContext(Dispatchers.IO) {
+            saving { history.editorQuestions().map { it to it.answerJourneyId?.let(history::get)?.title } }
+        } ?: return known
+        return saved.map { (question, replyTitle) ->
+            known.firstOrNull { it.question == question && it.replyTitle == replyTitle } ?: ShownQuestion(
+                question,
+                targetOf(question.selection, null),
+                question.answer?.let { locate(it, null) },
+                replyTitle,
+            )
+        }
+    }
+
+    /** Shows what is saved about the questions asked in the editor. */
+    private suspend fun refreshEditorQuestions() = questionRefresh.withLock {
+        val found = locateEditorQuestions(editorQuestions)
+        withContext(Dispatchers.EDT) {
+            val previous = editorQuestions
+            (previous - found.toSet()).flatMap { it.markers() }.forEach { it.dispose() }
+            if (found != previous) {
+                editorQuestions = found
+                changed()
+            }
+        }
     }
 
     private suspend fun locate(step: JourneyStep, root: String?): ShownAnswer {
@@ -185,13 +303,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         return saved.map { (question, replyTitle) ->
             known.firstOrNull { it.question == question && it.replyTitle == replyTitle } ?: ShownQuestion(
                 question,
-                question.selection.let { selected ->
-                    val file = selected.file
-                    val anchor = selected.anchor
-                    // The removed lines of a diff are not in the file to be found.
-                    if (file == null || anchor == null || selected.side == "before") null
-                    else resolve(JourneyLink(file, anchor, selected.startLine), root)
-                },
+                targetOf(question.selection, root),
                 question.answer?.let { locate(it, root) },
                 replyTitle,
             )
@@ -235,6 +347,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         }
         refreshEntries()
         if (record != null) display(record, 1, activate = false)
+        refreshEditorQuestions()
     }
 
     /** Shows the history entry the user picked, and says so if it is gone. */
@@ -300,7 +413,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         val parent = replyTo?.let {
             withContext(Dispatchers.IO) {
                 saving {
-                    history.question(it)?.let { asked -> history.get(asked.journeyId) }
+                    history.question(it)?.journeyId?.let(history::get)
                         ?.let { record -> ParentJourney(record.id, record.title) }
                 }
             }
@@ -366,25 +479,37 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
 
     /** Highlights the shown journey again, after the colours have changed. */
     fun restyle() {
-        val shown = journey ?: return
+        val shown = journey
         scope.launch {
-            val styles = blocks.style(shown.blocks)
-            val answers = shown.questions.mapNotNull { it.answer }
+            val styles = shown?.let { blocks.style(it.blocks) }
+            val answers = shown?.questions?.mapNotNull { it.answer }.orEmpty()
             val answerStyles = blocks.style(answers.map { it.blocks })
+            val editorAnswers = editorQuestions.mapNotNull { it.answer }
+            val editorStyles = blocks.style(editorAnswers.map { it.blocks })
             withContext(Dispatchers.EDT) {
-                if (journey !== shown) return@withContext
-                shown.styles = styles
-                answers.zip(answerStyles).forEach { (answer, style) -> answer.style = style }
+                if (shown != null && journey === shown && styles != null) {
+                    shown.styles = styles
+                    answers.zip(answerStyles).forEach { (answer, style) -> answer.style = style }
+                }
+                editorAnswers.zip(editorStyles).forEach { (answer, style) -> answer.style = style }
                 changed()
             }
         }
     }
 
-    /** Opens the link and says so if the place is not certainly the intended one. */
-    fun navigate(target: ResolvedLink) {
-        val shown = journey ?: return
+    /** The image the answer to an editor question shows under [url]. */
+    fun editorImage(url: String): Image? = editorQuestions.firstNotNullOfOrNull { question ->
+        question.answer?.blocks?.images?.firstOrNull { it.url == url }?.loaded?.image
+    }
+
+    /**
+     * Opens the link and says so if the place is not certainly the intended one.
+     * @param editor whether the link belongs to an editor question, so to no journey
+     */
+    fun navigate(target: ResolvedLink, editor: Boolean = false) {
+        val shown = if (editor) null else journey ?: return
         scope.launch {
-            val file = files.locate(target.link.file, shown.root)
+            val file = files.locate(target.link.file, shown?.root)
             var marker: RangeMarker? = null
             val outcome = if (file == null) {
                 LinkOutcome.FILE_NOT_FOUND
@@ -407,7 +532,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
             withContext(Dispatchers.EDT) {
                 if (target.outcome != outcome) {
                     target.outcome = outcome
-                    if (journey === shown) changed()
+                    if (editor || journey === shown) changed()
                 }
                 if (file != null) open(file, marker, outcome.line ?: target.link.line)
                 outcome.clickNotice(target.link)?.let(::warn)
@@ -512,6 +637,9 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
 
     companion object {
         const val TOOL_WINDOW_ID = "Code Journey"
+
+        /** Tab of the tool window that lists the questions asked in the editor. */
+        const val QUESTIONS_TAB = "Questions"
 
         /** Under the IDE's system directory for the project. */
         const val HISTORY_DIRECTORY = "code-journey"

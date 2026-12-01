@@ -90,8 +90,10 @@ class QuestionFeed(directory: Path, private val maxBytes: Long = MAX_BYTES) {
             put("v", 2)
             put("question_id", question.id)
             put("project", projectPath)
+            // An editor question belongs to no journey: journey_id and step are null.
+            put("kind", if (question.journeyId == null) "editor" else "journey")
             put("journey_id", question.journeyId)
-            put("step", question.step)
+            put("step", question.step.takeIf { question.journeyId != null })
             put("asked_at", Instant.ofEpochMilli(question.askedAt).toString())
         }.toString()
     }

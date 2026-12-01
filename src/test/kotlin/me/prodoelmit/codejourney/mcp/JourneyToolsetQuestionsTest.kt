@@ -89,14 +89,18 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
     fun testSchemas() {
         fun schema(name: String) = tools.getValue(name).descriptor.inputSchema
         assertEquals(
-            setOf("journey_id", "status", "claim", "owner", "projectPath"),
+            setOf("journey_id", "status", "claim", "owner"),
             schema("get_questions").propertiesSchema.keys,
         )
         assertTrue(schema("get_questions").requiredProperties.isEmpty())
+        // The question's own project decides, so that they work from any working directory.
         assertEquals(
-            setOf("id", "markdown", "links", "code", "diffs", "projectPath"),
+            setOf("id", "markdown", "links", "code", "diffs"),
             schema("answer_question").propertiesSchema.keys,
         )
+        assertTrue("projectPath" in schema("show_journey").propertiesSchema.keys)
+        assertTrue("projectPath" in schema("list_journeys").propertiesSchema.keys)
+        assertTrue("projectPath" in schema("reopen_journey").propertiesSchema.keys)
         assertEquals(setOf("id", "markdown"), schema("answer_question").requiredProperties)
         assertEquals(setOf("title", "steps"), schema("show_journey").requiredProperties)
         assertTrue("reply_to" in schema("show_journey").propertiesSchema.keys)
@@ -191,6 +195,65 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
         val unknown = failure("show_journey", """{"title":"t","steps":[{"text":"t"}],"reply_to":"q-none"}""")
         assertTrue(unknown, "No question" in unknown)
         assertEquals("Reply", service.journey!!.title)
+    }
+
+    private fun askEditor(text: String) = await {
+        val selection = QuestionSelection(SelectionKind.EDITOR, "int a;", "src/a.cpp", 1, 2, "int a;", language = "C++")
+        service.askEditor(selection, text)
+    }
+
+    fun testEditorQuestionIsAnnouncedFetchedAndAnsweredWithoutAJourney() {
+        service.feed.file.toFile().delete()
+        val question = askEditor("What is a?")
+
+        // The feed line names no journey and no step.
+        val line = Json.parseToJsonElement(service.feed.file.toFile().readLines().single()).jsonObject
+        assertEquals(
+            mapOf("question_id" to question.id, "kind" to "editor", "journey_id" to "null", "step" to "null"),
+            listOf("question_id", "kind", "journey_id", "step").associateWith { line.text(it) },
+        )
+
+        val info = call("get_questions", "{}").json().questions().single()
+        val expected = mapOf(
+            "id" to question.id, "kind" to "editor", "status" to "pending", "question" to "What is a?",
+            "project_path" to project.basePath, "journey_id" to "null", "journey_title" to "null", "step" to "null",
+            "step_text" to "", "selection_kind" to "editor", "selected_text" to "int a;", "file" to "src/a.cpp",
+            "start_line" to "1", "end_line" to "2", "anchor" to "int a;", "language" to "C++",
+            "touches_journey_id" to "null", "answer" to "null",
+        )
+        assertEquals(expected, expected.keys.associateWith { info.text(it) })
+        // It can be claimed like any other.
+        assertEquals(1, call("get_questions", """{"claim":true,"owner":"session-a"}""").json().questions().size)
+        assertTrue(call("get_questions", """{"claim":true,"owner":"session-b"}""").json().questions().isEmpty())
+
+        val answer = call(
+            "answer_question",
+            """{"id":"${question.id}","markdown":"It is [a](link:1).","links":[{"file":"src/a.cpp","anchor":"int a;"}]}""",
+        ).json()
+
+        assertEquals(question.id, answer.text("question_id"))
+        assertEquals("null", answer.text("journey_id"))
+        assertEquals("null", answer.text("step"))
+        assertTrue(call("get_questions", "{}").json().questions().isEmpty())
+        val done = call("get_questions", """{"status":"answered"}""").json().questions().single()
+        assertEquals("It is [a](link:1).", done.text("answer"))
+        PlatformTestUtil.waitWithEventsDispatching(
+            "Not shown", { service.editorQuestions.singleOrNull()?.answer != null }, 30,
+        )
+        val again = failure("answer_question", """{"id":"${question.id}","markdown":"again"}""")
+        assertTrue(again, "answered already" in again)
+    }
+
+    fun testQuestionsOfJourneysAndOfTheEditorAreListedTogetherOldestFirst() {
+        val journey = show("Both").text("journey_id")
+        val first = ask(journey, "From the journey?")
+        val second = askEditor("From the editor?")
+
+        val listed = call("get_questions", "{}").json().questions()
+
+        assertEquals(listOf(first.id, second.id), listed.map { it.text("id") })
+        assertEquals(listOf("journey", "editor"), listed.map { it.text("kind") })
+        assertEquals(listOf(journey, "null"), listed.map { it.text("journey_id") })
     }
 
     fun testBadArguments() {

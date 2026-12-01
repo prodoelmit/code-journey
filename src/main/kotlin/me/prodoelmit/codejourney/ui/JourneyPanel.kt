@@ -48,7 +48,7 @@ import javax.swing.event.HyperlinkEvent
 class JourneyPanel(private val project: Project, parent: Disposable) : JPanel(BorderLayout()), UiDataProvider {
     private val service = project.service<JourneyService>()
     internal val pane = JourneyPane.create {
-        imageResolverFactory { JourneyImages(service) }
+        imageResolverFactory { JourneyImages { service.journey?.image(it) } }
         extensions(ExtendableHTMLViewFactory.Extensions.FIT_TO_WIDTH_IMAGES)
     }
     private val scrollPane = JBScrollPane(pane)
@@ -133,37 +133,8 @@ class JourneyPanel(private val project: Project, parent: Disposable) : JPanel(Bo
         )
     }
 
-    private fun view(step: JourneyStep, resolved: List<ResolvedLink>, blocks: ShownStep, style: StepStyle): StepView {
-        val links = resolved.map {
-            val outcome = it.outcome
-            LinkView(it.link.file, it.link.label, outcome.line, outcome.status, outcome.message)
-        }
-        return StepView(
-            title = step.title,
-            text = step.text,
-            links = links,
-            code = blocks.code.mapIndexed { n, code ->
-                CodeView(
-                    code.spec.file, code.spec.label, code.firstLine, code.lastLine, style.code[n], code.problems,
-                )
-            },
-            diffs = blocks.diffs.mapIndexed { n, diff ->
-                val styled = style.diffs[n]
-                DiffView(
-                    diff.spec.file,
-                    diff.spec.label,
-                    "${diff.beforeTitle} → ${diff.afterTitle}",
-                    styled.problems,
-                    styled.hunks,
-                )
-            },
-            images = blocks.images.map {
-                val url = it.url.takeIf { _ -> it.loaded.image != null }
-                ImageView(url, it.loaded.file != null, it.loaded.problem)
-            },
-            fences = style.fences,
-        )
-    }
+    private fun view(step: JourneyStep, resolved: List<ResolvedLink>, blocks: ShownStep, style: StepStyle): StepView =
+        stepView(step, resolved, blocks, style)
 
     private fun tooltip(href: String): String? =
         service.journey?.let { JourneyHtml.tooltip(href, views(it), questionViews(it)) }
@@ -186,6 +157,7 @@ class JourneyPanel(private val project: Project, parent: Disposable) : JPanel(Bo
                 TargetKind.PROMPT -> question?.let { copyPrompt(journey, it.question) }
                 TargetKind.REPLY -> question?.question?.answerJourneyId?.let(service::select)
                 TargetKind.PARENT -> journey.parent?.let { service.select(it.id) }
+                TargetKind.TOUCHED -> Unit
             }
         } else if (JourneyHtml.isDeadReference(href)) {
             tooltip(href)?.let(service::warn)
@@ -230,15 +202,48 @@ class JourneyPanel(private val project: Project, parent: Disposable) : JPanel(Bo
     }
 }
 
+/** What the page shows of a step, or of an answer. */
+internal fun stepView(step: JourneyStep, resolved: List<ResolvedLink>, blocks: ShownStep, style: StepStyle): StepView {
+    val links = resolved.map {
+        val outcome = it.outcome
+        LinkView(it.link.file, it.link.label, outcome.line, outcome.status, outcome.message)
+    }
+    return StepView(
+        title = step.title,
+        text = step.text,
+        links = links,
+        code = blocks.code.mapIndexed { n, code ->
+            CodeView(
+                code.spec.file, code.spec.label, code.firstLine, code.lastLine, style.code[n], code.problems,
+            )
+        },
+        diffs = blocks.diffs.mapIndexed { n, diff ->
+            val styled = style.diffs[n]
+            DiffView(
+                diff.spec.file,
+                diff.spec.label,
+                "${diff.beforeTitle} → ${diff.afterTitle}",
+                styled.problems,
+                styled.hunks,
+            )
+        },
+        images = blocks.images.map {
+            val url = it.url.takeIf { _ -> it.loaded.image != null }
+            ImageView(url, it.loaded.file != null, it.loaded.problem)
+        },
+        fences = style.fences,
+    )
+}
+
 /**
  * Hands the pane the preloaded images. Anything else gets a blank one: a null would make Swing
  * load the URL itself.
  */
-internal class JourneyImages(private val service: JourneyService) : Dictionary<URL, Image>() {
+internal class JourneyImages(private val find: (String) -> Image?) : Dictionary<URL, Image>() {
     private val blank = ImageUtil.createImage(1, 1, BufferedImage.TYPE_INT_ARGB)
 
     // Keyed by the string: URL equality resolves host names.
-    override fun get(key: Any?): Image = service.journey?.image(key.toString()) ?: blank
+    override fun get(key: Any?): Image = find(key.toString()) ?: blank
 
     override fun size(): Int = 0
 

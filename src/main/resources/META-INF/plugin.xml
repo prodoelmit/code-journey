@@ -7,6 +7,8 @@
         as ordered steps with clickable links into the code, shown in the Code Journey tool window.
         Past walkthroughs are kept per project and can be reopened, exported and imported.
         Select text in a walkthrough to ask the agent about it; the answer appears under the step.
+        Questions about code in the editor (Ask About Selection in its context menu) are listed in the
+        Questions tab.
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
@@ -24,8 +26,10 @@
         <action id="CodeJourney.AskAboutSelection"
                 class="me.prodoelmit.codejourney.ui.AskAboutSelectionAction"
                 text="Ask About Selection"
-                description="Ask the agent a question about the text selected in the Code Journey page">
+                description="Ask the agent a question about the text selected in the Code Journey page or the code editor">
             <keyboard-shortcut keymap="$default" first-keystroke="control alt shift SLASH"/>
+            <!-- Also asks about the selection, else the caret line, of a code editor. -->
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
         <action id="CodeJourney.CopySelection"
                 class="me.prodoelmit.codejourney.ui.CopySelectionAction"
@@ -34,6 +38,5 @@
         <group id="CodeJourney.PageMenu">
             <reference ref="CodeJourney.AskAboutSelection"/>
             <reference ref="CodeJourney.CopySelection"/>
-        </group>
-    </actions>
+        </group>    </actions>
 </idea-plugin>

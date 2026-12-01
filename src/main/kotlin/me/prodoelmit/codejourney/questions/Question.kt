@@ -13,6 +13,9 @@ enum class SelectionKind {
 
     /** Anything in an earlier question or its answer that is not a code excerpt or diff. */
     @SerialName("answer") ANSWER,
+
+    /** Text of a file in the code editor; the question belongs to no journey. */
+    @SerialName("editor") EDITOR,
 }
 
 /**
@@ -24,6 +27,9 @@ enum class SelectionKind {
  * @param diff 1-based position of the diff among those of its step
  * @param side `before` if only removed lines are selected, else `after`; the lines count on that side
  * @param inReplyTo the question in whose block the selection is
+ * @param language of the file, for an editor selection
+ * @param touchesJourney for an editor selection that lies in a link or excerpt of the journey shown when it was made
+ * @param touchesStep 1-based step of that journey
  */
 @Serializable
 data class QuestionSelection(
@@ -36,6 +42,9 @@ data class QuestionSelection(
     val diff: Int? = null,
     val side: String? = null,
     @SerialName("in_reply_to") val inReplyTo: String? = null,
+    val language: String? = null,
+    @SerialName("touches_journey") val touchesJourney: String? = null,
+    @SerialName("touches_step") val touchesStep: Int? = null,
 )
 
 @Serializable
@@ -45,9 +54,9 @@ enum class QuestionStatus {
 }
 
 /**
- * A question the user asked about a step of a saved journey.
+ * A question the user asked about a step of a saved journey, or, with no [journeyId], about text in the editor.
  *
- * @param step 1-based
+ * @param step 1-based; 0 without a journey
  * @param askedAt milliseconds since the epoch
  * @param answer the answer shown under the question; null if pending or answered by a journey
  * @param answerJourneyId the journey that answers the question
@@ -55,7 +64,7 @@ enum class QuestionStatus {
 @Serializable
 data class Question(
     val id: String,
-    @SerialName("journey_id") val journeyId: String,
+    @SerialName("journey_id") val journeyId: String?,
     val step: Int,
     val selection: QuestionSelection,
     val question: String,

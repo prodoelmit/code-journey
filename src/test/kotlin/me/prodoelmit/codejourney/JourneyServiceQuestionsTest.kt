@@ -272,7 +272,7 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
         )
 
         val prompt = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor)!!
-        for (part in listOf(question.id, question.journeyId, "step 1", "sample.txt:9", "row 9 of", "Why nine?")) {
+        for (part in listOf(question.id, question.journeyId!!, "step 1", "sample.txt:9", "row 9 of", "Why nine?")) {
             assertTrue("No $part in $prompt", part in prompt)
         }
     }

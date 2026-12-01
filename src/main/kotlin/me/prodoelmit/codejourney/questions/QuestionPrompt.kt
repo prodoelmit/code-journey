@@ -2,9 +2,14 @@ package me.prodoelmit.codejourney.questions
 
 /** A question as text to paste to an agent, for when the feed does not reach it. */
 object QuestionPrompt {
-    fun of(question: Question, journeyTitle: String, root: String?): String = buildString {
+    fun of(question: Question, journeyTitle: String?, root: String?): String = buildString {
         val selection = question.selection
-        appendLine("I have a question about the Code Journey \"$journeyTitle\" (${question.journeyId}), step ${question.step}.")
+        if (question.journeyId == null || journeyTitle == null) {
+            val language = selection.language?.let { " ($it)" }.orEmpty()
+            appendLine("I have a question about code in the editor$language.")
+        } else {
+            appendLine("I have a question about the Code Journey \"$journeyTitle\" (${question.journeyId}), step ${question.step}.")
+        }
         appendLine()
         val place = selection.file?.let { file ->
             val first = selection.startLine

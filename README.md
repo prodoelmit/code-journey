@@ -14,15 +14,23 @@ Shift+Enter breaks the line. The question appears under its step as *pending*, w
 code, its file and line; the answer appears under it. *Copy as prompt* puts the question and its context on
 the clipboard for an agent that is not listening.
 
+The same action is in the **code editor's** context menu, with the same shortcut: it asks about the selected
+text, else the caret line. Such a question belongs to no journey. It is listed, with its pending/answered state
+and answer, in the tool window's *Questions* tab, which opens when you ask; if the lines lie in a link or
+excerpt of the journey shown, the entry says which journey and step.
+
 Questions are saved with the history, in `<journey id>.questions.json` beside the journey, and are deleted
-with it. Exported files do not contain them.
+with it; editor questions are in `editor.questions.json` (the newest 200). Exported files do not contain them.
 
 - `get_questions(journey_id?, status?, claim?, owner?)` → `{questions: […], question_feed, watch, owner}`
-  across **all open projects**; `status` is `pending` (default), `answered` or `all`. A question has `id,
-  project_path, claimed_by, claim_expires_at, status, question, asked_at, journey_id, journey_title, root, step,
-  step_title, step_text, selection_kind, selected_text, file, start_line, end_line, anchor, diff, side,
-  in_reply_to, answer, answer_journey_id`; what does not apply is null. The agent passes `project_path` as
-  `projectPath` to the IDE's other tools when reading code.
+  across **all open projects**, from any working directory (no `projectPath`); `status` is `pending`
+  (default), `answered` or `all`. A question has `id, kind, project_path, claimed_by, claim_expires_at, status,
+  question, asked_at, journey_id, journey_title, root, step, step_title, step_text, selection_kind,
+  selected_text, file, start_line, end_line, anchor, language, diff, side, in_reply_to, touches_journey_id,
+  touches_step, answer, answer_journey_id`; what does not apply is null. `kind` is `journey` or `editor`; an
+  editor question has `journey_id`, `journey_title` and `step` null and `file` relative to `project_path`. The
+  agent passes `project_path` as `projectPath` to the IDE's other tools when reading code. `answer_question`
+  needs no `projectPath` either.
 - **Claims.** `claim=true` (pending only) atomically hands each pending question nobody holds to the caller
   and returns just those, plus the ones the caller holds already (renewed). A claim is held in the IDE's
   memory for 10 minutes and lapses if the question is not answered; answering releases it. `owner` is the

@@ -17,7 +17,7 @@ class QuestionClaims(
     data class Claim(val owner: String, val expiresAt: Long)
 
     /** A pending question that could be claimed. */
-    data class Candidate(val id: String, val journeyId: String, val askedAt: Long)
+    data class Candidate(val id: String, val journeyId: String?, val askedAt: Long)
 
     private val claims = HashMap<String, Claim>()
     private val journeyOwners = ConcurrentHashMap<String, String>()
@@ -31,7 +31,7 @@ class QuestionClaims(
         val now = clock()
         return candidates.filter { candidate ->
             val held = claims[candidate.id]?.takeIf { it.expiresAt > now }
-            val preferred = journeyOwners[candidate.journeyId]
+            val preferred = candidate.journeyId?.let(journeyOwners::get)
             val free = held == null && (preferred == null || preferred == owner || now - candidate.askedAt >= preferenceMillis)
             if (free || held?.owner == owner) {
                 claims[candidate.id] = Claim(owner, now + ttlMillis)

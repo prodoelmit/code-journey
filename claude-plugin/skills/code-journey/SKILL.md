@@ -5,7 +5,7 @@ description: Show a code walkthrough in the IDE's Code Journey tool window and a
 
 # Code Journey questions
 
-The user can select text in a journey and ask about it. The IDE saves each question and appends one line to
+The user can select text in a journey, or code in an editor, and ask about it. The IDE saves each question and appends one line to
 the *question feed*, which is **one global file for all projects**. You follow it, claim the questions with
 `get_questions(claim=true)` and answer them with `answer_question`. These are tools of the IDE's MCP server,
 as is `show_journey`. You do not need to be started in the project's directory: every question says which
@@ -22,8 +22,12 @@ without `owner` once and reuse the `owner` it returns in every later call.
 `~/.code-journey/questions.jsonl` (the `question_feed` of any tool result). A line:
 
 ```json
-{"v":2,"question_id":"q-…","project":"/Users/me/M/MuseScore","journey_id":"j-…","step":2,"asked_at":"2026-12-01T10:15:30.123Z"}
+{"v":2,"question_id":"q-…","project":"/Users/me/M/MuseScore","kind":"journey","journey_id":"j-…","step":2,"asked_at":"2026-12-01T10:15:30.123Z"}
+{"v":2,"question_id":"q-…","project":"/Users/me/M/MuseScore","kind":"editor","journey_id":null,"step":null,"asked_at":"2026-12-01T10:16:02.456Z"}
 ```
+
+`kind` `editor`: the user asked about code in a file in the editor (right-click, *Ask About Selection*, or its
+shortcut; without a selection the caret line). Such a question belongs to **no journey**.
 
 ## Watch
 
@@ -61,10 +65,15 @@ Several sessions may follow the feed; the claim makes sure only one answers.
    working directory. Find the lines at `file`, `start_line`–`end_line` by `anchor` if they have moved; paths
    are relative to `root`, else to `project_path`. `side: "before"` means removed lines of diff number `diff`
    of that step.
-3. Answer with `answer_question(id, markdown, links?, code?, diffs?)` (pass `projectPath` too if the tool
-   asks; it finds the question in any open project). Cite code as `[text](link:N)` with anchors copied
-   verbatim from the files. Use `show_journey(…, reply_to=id, owner=…)` instead only if the answer is a
-   multi-step flow of its own.
+   A question with `kind: "editor"` has **no journey** (`journey_id`, `journey_title`, `step` are null, and
+   `step_text` is empty): answer it from `file` (relative to `project_path`), `start_line`–`end_line`,
+   `selected_text` and `language`. If `touches_journey_id` is set, the lines lie in a link or excerpt of
+   that journey's step `touches_step`; it is context, not required reading.
+3. Answer with `answer_question(id, markdown, links?, code?, diffs?)`. `get_questions` and `answer_question`
+   take **no `projectPath`** and work from any working directory: the question's own project decides. Cite
+   code as `[text](link:N)` with anchors copied verbatim from the files; link paths are relative to
+   `project_path` for an editor question. Use `show_journey(…, reply_to=id, owner=…)` instead only if the
+   answer is a multi-step flow of its own (`list_journeys` and `reopen_journey` still need a project).
 4. Check the report for unresolved links and bad references. A question can be answered only once, so get
    anchors right before the call. "Answered already" means someone else did it: move on. If you cannot
    answer in 10 minutes, the claim lapses and another session may take it.
