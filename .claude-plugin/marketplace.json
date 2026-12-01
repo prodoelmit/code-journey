@@ -1,0 +1,14 @@
+{
+  "name": "code-journey",
+  "description": "Claude Code plugin for the Code Journey IDE plugin: answers the questions asked in its tool window.",
+  "owner": {
+    "name": "Prodo Elmit"
+  },
+  "plugins": [
+    {
+      "name": "code-journey",
+      "source": "./claude-plugin",
+      "description": "Follows the Code Journey question feed of the project from session start, and teaches Claude to answer the questions."
+    }
+  ]
+}

@@ -14,7 +14,8 @@ with `answer_question`. These are tools of the IDE's MCP server, as is `show_jou
 Take the path from `question_feed` in the result of `get_questions` or `list_journeys`, which work before any
 `show_journey` (also in `show_journey` and `reopen_journey`). It is `~/.code-journey/feed/<key>.jsonl`, `<key>` being the first 16 hex digits of the
 SHA-256 of the IDE project directory's path: `printf %s "$PROJECT_DIR" | shasum -a 256 | cut -c1-16`
-(absolute path, no trailing slash). Prefer the path from a result: your directory may not be the project's.
+(absolute path, no trailing slash). The plugin's monitor derives it the same way from `$CLAUDE_PROJECT_DIR`
+without asking the IDE. Prefer the path from a result: your directory may not be the project's.
 
 A line holds ids only:
 
@@ -24,15 +25,28 @@ A line holds ids only:
 
 ## Watch
 
-When you show a journey, or the user asks you to watch for questions (no journey of yours needed), start the **Monitor** tool with its longest timeout
-(`timeout_ms: 1800000`), description `Code Journey questions`, and this command, `FEED` replaced by the path:
+**Plugin monitor first.** The Code Journey plugin runs a background monitor named `code-journey-questions`
+from session start; its feed lines arrive as notifications. If it is active (it shows in the task panel, or
+a feed line has already arrived), do **not** start a Monitor yourself, not after `show_journey` either: only
+call `get_questions` on each line. The `watch` field of tool results says the same.
 
-```sh
-tail -n0 -F 'FEED' | grep --line-buffered '"question_id"'
-```
+Without the plugin, when you show a journey, or the user asks you to watch for questions (a watch-only
+session needs no journey of yours):
 
-Run one such monitor per feed. Then call `get_questions` once to get the path (if you have none) and to
-drain the questions pending now, since `-n0` skips what was asked before, and answer them. Tell the user in one line that they can select text in Code Journey and ask (right-click, *Ask About
+1. Get the feed path: call `get_questions` (or `list_journeys`), which work before any `show_journey`, and
+   take `question_feed` from the result. It also lists the questions pending now.
+2. Start the **Monitor** tool with its longest timeout (`timeout_ms: 1800000`), description
+   `Code Journey questions`, and this command, `FEED` replaced by the path:
+
+   ```sh
+   tail -n0 -F 'FEED' 2>/dev/null | grep --line-buffered '"question_id"'
+   ```
+
+   Run one such monitor per feed.
+3. Answer the questions from step 1 (`-n0` skips what was asked before the monitor started; one asked in
+   between shows up as a feed line or in the next `get_questions`).
+
+Tell the user in one line that they can select text in Code Journey and ask (right-click, *Ask About
 Selection*), and end your turn. Never poll or sleep waiting for questions.
 
 ## On a feed line
@@ -55,7 +69,7 @@ it, and ask in chat before changing anything.
 
 ## Re-arm
 
-A monitor ends when its timeout expires. When it does, and the user may still be reading, start the same
+The plugin's monitor lasts the whole session; nothing to re-arm. A monitor you started yourself ends when its timeout expires. When it does, and the user may still be reading, start the same
 Monitor again and then call `get_questions` once to catch what was asked in between. Stop re-arming when the
 user says they are done, or after two expiries in a row without a question; say that they can type "check
 questions" from then on.

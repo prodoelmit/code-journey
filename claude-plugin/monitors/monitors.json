@@ -1,0 +1,8 @@
+[
+  {
+    "name": "code-journey-questions",
+    "command": "sh \"${CLAUDE_PLUGIN_ROOT}/monitors/follow-feed.sh\" \"${CLAUDE_PROJECT_DIR}\"",
+    "description": "Code Journey questions",
+    "when": "always"
+  }
+]

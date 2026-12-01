@@ -1,0 +1,10 @@
+{
+  "name": "code-journey",
+  "version": "0.5.0",
+  "description": "Answers the questions asked in the Code Journey tool window of the IDE: follows the project's question feed from session start.",
+  "author": {
+    "name": "Prodo Elmit"
+  },
+  "homepage": "https://github.com/prodoelmit/code-journey",
+  "license": "MIT"
+}

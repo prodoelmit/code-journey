@@ -39,8 +39,23 @@ Lines hold ids only. The file (mode 0600) is appended to until it would exceed 6
 replaced by a new file holding just the new line, which `tail -F` picks up. A system property
 `codejourney.feed.dir` moves the directory.
 
-[`agent/SKILL.md`](agent/SKILL.md) tells an agent how to follow the feed and answer; copy it into the agent's
-skills (for Claude Code `~/.claude/skills/code-journey/SKILL.md`) or point the agent at it.
+`show_journey`, `list_journeys` and `get_questions` also return a `watch` instruction: the Monitor command
+that follows the feed, for any agent that can run one.
+
+### Claude Code plugin
+
+This repo is a Claude Code marketplace. The plugin in [`claude-plugin/`](claude-plugin) follows the feed of the
+current project from session start to its end (a plugin monitor, interactive sessions only) and carries the
+[skill](claude-plugin/skills/code-journey/SKILL.md) that tells Claude how to answer:
+
+```sh
+claude plugin marketplace add prodoelmit/code-journey
+claude plugin install code-journey@code-journey
+```
+
+The monitor derives the feed path from `$CLAUDE_PROJECT_DIR` (same key as above; `monitors/follow-feed.sh`), so
+start Claude Code in the directory the IDE project is open on. It waits for the file if it is not there yet.
+Other agents: copy the skill, and use the `watch` hint.
 
 ## History
 
