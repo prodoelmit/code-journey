@@ -1,10 +1,46 @@
 # Code Journey
 
 A JetBrains IDE plugin that lets an agent show a code walkthrough in the IDE. It adds the tools
-`show_journey`, `list_journeys` and `reopen_journey` to the IDE's bundled MCP server and renders journeys in
-the **Code Journey** tool window.
+`show_journey`, `list_journeys`, `reopen_journey`, `get_questions` and `answer_question` to the IDE's bundled
+MCP server and renders journeys in the **Code Journey** tool window.
 
 Targets build 263 (CLion and other IDEs with the `com.intellij.mcpServer` plugin).
+
+## Questions
+
+Select text in a journey (prose, a code excerpt, an inline diff, an earlier answer) and choose *Ask About
+Selection* from the context menu, or press `Ctrl+Alt+Shift+/` (`⌘⌥⇧/` with the macOS keymap). Enter asks,
+Shift+Enter breaks the line. The question appears under its step as *pending*, with the selected text and, for
+code, its file and line; the answer appears under it. *Copy as prompt* puts the question and its context on
+the clipboard for an agent that is not listening.
+
+Questions are saved with the history, in `<journey id>.questions.json` beside the journey, and are deleted
+with it. Exported files do not contain them.
+
+- `get_questions(journey_id?, status?)` → `{questions: […], question_feed}`; `status` is `pending` (default),
+  `answered` or `all`. A question has `id, status, question, asked_at, journey_id, journey_title, root, step,
+  step_title, step_text, selection_kind, selected_text, file, start_line, end_line, anchor, diff, side,
+  in_reply_to, answer, answer_journey_id`; what does not apply is null.
+- `answer_question(id, markdown, links?, code?, diffs?)` shows the answer, written like a step, under the
+  question → `{question_id, journey_id, step, report}`. A question is answered once.
+- `show_journey(…, reply_to=id)` answers with a whole new journey; each of the two links to the other.
+
+### Question feed
+
+Each new question appends one line to `~/.code-journey/feed/<key>.jsonl`, `<key>` being the first 16 hex
+digits of the SHA-256 of the project directory's path (`printf %s "$dir" | shasum -a 256 | cut -c1-16`). The
+results of `show_journey`, `reopen_journey`, `list_journeys` and `get_questions` name it as `question_feed`.
+
+```json
+{"v":1,"question_id":"q-…","journey_id":"j-…","step":2,"asked_at":"2026-12-01T10:15:30.123Z"}
+```
+
+Lines hold ids only. The file (mode 0600) is appended to until it would exceed 64 KB, then atomically
+replaced by a new file holding just the new line, which `tail -F` picks up. A system property
+`codejourney.feed.dir` moves the directory.
+
+[`agent/SKILL.md`](agent/SKILL.md) tells an agent how to follow the feed and answer; copy it into the agent's
+skills (for Claude Code `~/.claude/skills/code-journey/SKILL.md`) or point the agent at it.
 
 ## History
 
@@ -20,12 +56,12 @@ The history is one JSON file per journey in `projects/<project>/code-journey/` u
 directory (on macOS `~/Library/Caches/JetBrains/<IDE version>/`), outside the project. That directory
 belongs to one IDE version and one project path: export what should outlive either.
 
-- `list_journeys()` → `{journeys: [{id, title, shown_at, steps, last_shown}]}`, newest first
+- `list_journeys()` → `{journeys: [{id, title, shown_at, steps, last_shown}], question_feed}`, newest first
 - `reopen_journey(id)` shows a saved journey and returns what `show_journey` returns
 
 ## Showing a journey
 
-`show_journey(title, steps, root?)`
+`show_journey(title, steps, root?, reply_to?)`
 
 - `steps[]`: `text` (markdown), optional `title`, `links[]`, `code[]`, `diffs[]`
 - `links[]`: `file` (absolute, or relative to `root` / the project directory), `anchor` (snippet copied
@@ -37,7 +73,8 @@ belongs to one IDE version and one project path: export what should outlive eith
 
 The page shows each step's prose, code excerpts, inline diffs, then the lists of links and diffs.
 
-The result is `{total_links, resolved, links[], problems[], bad_references[], code[], block_problems[]}`:
+The result is `{journey_id, question_feed, total_links, resolved, links[], problems[], bad_references[],
+code[], block_problems[]}`:
 
 - `links[]`: every link as `{step, link, file, status, line}`. The status is `ok`, `ambiguous`, `fuzzy`,
   `unresolved` or `file_not_found`; `line` is where the link opens. For `unresolved` it is only the line
