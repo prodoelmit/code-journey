@@ -89,7 +89,7 @@ class QuestionFeedTest {
         assertEquals("$expected.jsonl", QuestionFeed.fileName(path))
     }
 
-    /** The command of agent/SKILL.md against the real `tail`, over several rotations. */
+    /** The command of the skill against the real `tail`, over several rotations. */
     @Test
     fun theMonitorCommandSeesEveryLineOnceAcrossRotations() {
         assumeTrue(File("/usr/bin/tail").exists())
@@ -112,6 +112,48 @@ class QuestionFeedTest {
             }
             Thread.sleep(SETTLE_MILLIS)
             assertEquals(expected, seen.toList())
+        } finally {
+            process.descendants().forEach { it.destroy() }
+            process.destroy()
+            reader.join(5000)
+        }
+    }
+
+    @Test
+    fun theWatchInstructionNamesTheQuotedCommandAndTheRule() {
+        assertEquals(null, QuestionFeed.watchInstruction(null))
+        assertEquals(
+            "tail -n0 -F '/h/it'\\''s/f.jsonl' 2>/dev/null | grep --line-buffered '\"question_id\"'",
+            QuestionFeed.followCommand("/h/it's/f.jsonl"),
+        )
+        val watch = QuestionFeed.watchInstruction("/h/f.jsonl")!!
+        assertTrue(watch, QuestionFeed.followCommand("/h/f.jsonl") in watch)
+        listOf("Monitor", "1800000", "get_questions", "start it again", "plugin's monitor is already running")
+            .forEach { assertTrue("$it in $watch", it in watch) }
+    }
+
+    /** The plugin's monitor script derives the same file as the IDE, from the project path alone, and waits for it. */
+    @Test
+    fun thePluginMonitorFollowsTheFeedBeforeItExists() {
+        assumeTrue(File("/usr/bin/tail").exists())
+        val script = File(System.getProperty("user.dir"), "claude-plugin/monitors/follow-feed.sh")
+        assertTrue("$script missing", script.exists())
+        val projectPath = "/Users/someone/My Project ü"
+        val feed = QuestionFeed(directory, projectPath)
+        val builder = ProcessBuilder("sh", script.path, "$projectPath/")
+        builder.environment()["CODE_JOURNEY_FEED_DIR"] = directory.toString()
+        builder.redirectError(ProcessBuilder.Redirect.DISCARD)
+        val process = builder.start()
+        val seen = CopyOnWriteArrayList<String>()
+        val reader = thread { runCatching { process.inputStream.bufferedReader().forEachLine { seen += it } } }
+        try {
+            // Neither the directory nor the file exist yet, and the script must still be running.
+            Thread.sleep(SETTLE_MILLIS)
+            assertTrue(process.isAlive)
+            feed.append(question(1))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+            while (seen.isEmpty() && System.nanoTime() < deadline) Thread.sleep(50)
+            assertEquals(listOf(line(1)), seen.toList())
         } finally {
             process.descendants().forEach { it.destroy() }
             process.destroy()

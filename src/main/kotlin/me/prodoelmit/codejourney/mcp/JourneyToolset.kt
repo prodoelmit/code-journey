@@ -23,6 +23,7 @@ import me.prodoelmit.codejourney.model.QuestionInfo
 import me.prodoelmit.codejourney.model.QuestionList
 import me.prodoelmit.codejourney.questions.Question
 import me.prodoelmit.codejourney.questions.QuestionException
+import me.prodoelmit.codejourney.questions.QuestionFeed
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import java.io.IOException
 import java.time.Instant
@@ -49,8 +50,8 @@ class JourneyToolset : McpToolset {
         |The result gives the line every link resolved to and the lines every excerpt shows, and lists the
         |links that could not be located reliably, the inline citations that point at nothing and what is
         |wrong with any block, with the journey's id and the project's question feed.
-        |The user can ask a question about any text of a journey. To hear of questions, follow the file named
-        |by `question_feed` with `tail -n0 -F` and call get_questions on each new line, or when the user says so.
+        |The user can ask a question about any text of a journey. The result's `watch` says how to hear of
+        |them (a Monitor on `question_feed`; not needed if the Code Journey plugin's monitor already runs).
         """,
     )
     suspend fun show_journey(
@@ -107,6 +108,7 @@ class JourneyToolset : McpToolset {
                 QuestionList(
                     found.mapNotNull { question -> service.history.get(question.journeyId)?.let { info(question, it) } },
                     service.feed?.file?.toString(),
+                    QuestionFeed.watchInstruction(service.feed?.file?.toString()),
                 )
             } catch (e: IOException) {
                 mcpFail("Cannot read the questions: ${e.message}")
@@ -200,6 +202,7 @@ class JourneyToolset : McpToolset {
                         JourneyEntry(it.id, it.title, shownAt, it.steps, it.id == last)
                     },
                     service.feed?.file?.toString(),
+                    QuestionFeed.watchInstruction(service.feed?.file?.toString()),
                 )
             } catch (e: IOException) {
                 mcpFail("Cannot read the journey history: ${e.message}")

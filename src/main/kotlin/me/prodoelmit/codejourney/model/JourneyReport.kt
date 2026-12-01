@@ -1,5 +1,6 @@
 package me.prodoelmit.codejourney.model
 
+import me.prodoelmit.codejourney.questions.QuestionFeed
 import me.prodoelmit.codejourney.resolve.LinkOutcome
 import me.prodoelmit.codejourney.ui.JourneyHtml
 
@@ -86,6 +87,7 @@ fun journeyResult(
     return JourneyResult(
         journey_id = journeyId,
         question_feed = feed,
+        watch = QuestionFeed.watchInstruction(feed),
         total_links = locations.size,
         resolved = locations.size - problems.size,
         links = locations,

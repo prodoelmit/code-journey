@@ -81,6 +81,18 @@ class QuestionFeed(directory: Path, projectPath: String, private val maxBytes: L
             return digest.take(8).joinToString("") { "%02x".format(it) } + ".jsonl"
         }
 
+        /** The shell command that follows [feed], printing a line per question and waiting for a file not yet there. */
+        fun followCommand(feed: String): String =
+            "tail -n0 -F '${feed.replace("'", "'\\''")}' 2>/dev/null | grep --line-buffered '\"question_id\"'"
+
+        /** What an agent is told, next to the feed path, to hear of questions; null without a feed. */
+        fun watchInstruction(feed: String?): String? = feed?.let {
+            "To hear of questions: unless the Code Journey plugin's monitor is already running in this session, " +
+                "start the Monitor tool with timeout_ms 1800000, description \"Code Journey questions\" and the " +
+                "command `${followCommand(it)}`. Call get_questions on each line it prints, and once now for " +
+                "the questions pending already. When the monitor expires, start it again; do not run two."
+        }
+
         fun line(question: Question): String = buildJsonObject {
             put("v", 1)
             put("question_id", question.id)

@@ -97,6 +97,8 @@ data class JourneyResult(
             "Follow it with `tail -n0 -F` to hear of questions, then call get_questions.",
     )
     val question_feed: String?,
+    @property:McpDescription(description = WATCH_DESCRIPTION)
+    val watch: String?,
     val total_links: Int,
     @property:McpDescription(description = "Links found unambiguously, exactly or up to whitespace.")
     val resolved: Int,
@@ -119,6 +121,8 @@ data class JourneyList(
     val journeys: List<JourneyEntry>,
     @property:McpDescription(description = "Same as `question_feed` of show_journey.")
     val question_feed: String?,
+    @property:McpDescription(description = WATCH_DESCRIPTION)
+    val watch: String?,
 )
 
 /** Result of `get_questions`. */
@@ -128,7 +132,12 @@ data class QuestionList(
     val questions: List<QuestionInfo>,
     @property:McpDescription(description = "Same as `question_feed` of show_journey.")
     val question_feed: String?,
+    @property:McpDescription(description = WATCH_DESCRIPTION)
+    val watch: String?,
 )
+
+private const val WATCH_DESCRIPTION =
+    "How to hear of new questions: the Monitor command that follows `question_feed`, and when to re-arm it. null without a feed."
 
 @Serializable
 data class QuestionInfo(

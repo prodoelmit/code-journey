@@ -23,6 +23,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.prodoelmit.codejourney.JourneyService
+import me.prodoelmit.codejourney.questions.QuestionFeed
 import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.SelectionKind
 import me.prodoelmit.codejourney.ui.PageSelection
@@ -107,6 +108,11 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
 
         val pending = call("get_questions", "{}").json()
         assertEquals(shown.text("question_feed"), pending.text("question_feed"))
+        val watch = QuestionFeed.watchInstruction(shown.text("question_feed"))!!
+        assertEquals(watch, shown.text("watch"))
+        assertEquals(watch, call("list_journeys", "{}").json().text("watch"))
+        assertEquals(watch, pending.text("watch"))
+        assertEquals(watch, call("reopen_journey", """{"id":"$journey"}""").json().text("watch"))
         val info = pending.questions().single()
         val expected = mapOf(
             "id" to question.id, "status" to "pending", "question" to "Why?", "journey_id" to journey,
