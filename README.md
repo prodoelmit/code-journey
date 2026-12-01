@@ -54,7 +54,9 @@ claude plugin install code-journey@code-journey
 ```
 
 The monitor derives the feed path from `$CLAUDE_PROJECT_DIR` (same key as above; `monitors/follow-feed.sh`), so
-start Claude Code in the directory the IDE project is open on. It waits for the file if it is not there yet.
+it is best to start Claude Code in the directory the IDE project is open on. From a subdirectory or a symlinked
+path it follows the feed of the nearest ancestor that has one and says so on stderr; otherwise it waits for the
+file to appear.
 Other agents: copy the skill, and use the `watch` hint.
 
 ## History

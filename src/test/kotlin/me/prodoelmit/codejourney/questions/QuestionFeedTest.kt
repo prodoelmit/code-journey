@@ -136,8 +136,11 @@ class QuestionFeedTest {
     @Test
     fun thePluginMonitorFollowsTheFeedBeforeItExists() {
         assumeTrue(File("/usr/bin/tail").exists())
-        val script = File(System.getProperty("user.dir"), "claude-plugin/monitors/follow-feed.sh")
-        assertTrue("$script missing", script.exists())
+        val script = generateSequence(File(System.getProperty("user.dir")).absoluteFile) { it.parentFile }
+            .map { File(it, "claude-plugin/monitors/follow-feed.sh") }
+            .firstOrNull { it.exists() }
+        assertTrue("claude-plugin/monitors/follow-feed.sh not found above ${System.getProperty("user.dir")}", script != null)
+        script!!
         val projectPath = "/Users/someone/My Project ü"
         val feed = QuestionFeed(directory, projectPath)
         val builder = ProcessBuilder("sh", script.path, "$projectPath/")

@@ -12,10 +12,12 @@ with `answer_question`. These are tools of the IDE's MCP server, as is `show_jou
 ## Feed
 
 Take the path from `question_feed` in the result of `get_questions` or `list_journeys`, which work before any
-`show_journey` (also in `show_journey` and `reopen_journey`). It is `~/.code-journey/feed/<key>.jsonl`, `<key>` being the first 16 hex digits of the
-SHA-256 of the IDE project directory's path: `printf %s "$PROJECT_DIR" | shasum -a 256 | cut -c1-16`
-(absolute path, no trailing slash). The plugin's monitor derives it the same way from `$CLAUDE_PROJECT_DIR`
-without asking the IDE. Prefer the path from a result: your directory may not be the project's.
+`show_journey` (`show_journey` and `reopen_journey` return it too). It is `~/.code-journey/feed/<key>.jsonl`,
+`<key>` being the first 16 hex digits of the SHA-256 of the IDE project directory's path:
+`printf %s "$PROJECT_DIR" | shasum -a 256 | cut -c1-16` (absolute path, no trailing slash). The plugin's monitor
+derives it the same way from `$CLAUDE_PROJECT_DIR` without asking the IDE; if that is a subdirectory or a
+symlinked spelling of the project, it follows the nearest ancestor that has a feed and says which on stderr.
+Prefer the path from a result: your directory may not be the project's.
 
 A line holds ids only:
 
