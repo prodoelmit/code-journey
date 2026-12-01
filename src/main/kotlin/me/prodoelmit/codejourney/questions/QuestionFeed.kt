@@ -10,23 +10,22 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermissions
-import java.security.MessageDigest
 import java.time.Instant
 import kotlin.io.path.fileSize
 
 /**
- * Announces new questions of one project to whoever follows [file] with `tail -F`: one JSON line each,
- * holding ids only. The questions themselves are in the history.
+ * Announces new questions of every project to whoever follows [file] with `tail -F`: one JSON line each,
+ * holding ids and the project's path only. The questions themselves are in the history.
  *
  * The file is only ever appended to or, once it would grow beyond [maxBytes], atomically replaced by a new
  * file holding just the new line, which `tail -F` notices and reads from its start. Throws [IOException].
+ * All instances in a process serialise on one lock, so projects of one IDE can share the file.
  */
-class QuestionFeed(directory: Path, projectPath: String, private val maxBytes: Long = MAX_BYTES) {
-    val file: Path = directory.resolve(fileName(projectPath))
+class QuestionFeed(directory: Path, private val maxBytes: Long = MAX_BYTES) {
+    val file: Path = directory.resolve(FILE_NAME)
 
     /** Creates the file if it is not there, so that it can be followed before the first question. */
-    @Synchronized
-    fun touch() {
+    fun touch(): Unit = synchronized(LOCK) {
         if (Files.exists(file)) return
         val directory = file.parent
         Files.createDirectories(directory, *permissions("rwx------"))
@@ -37,10 +36,10 @@ class QuestionFeed(directory: Path, projectPath: String, private val maxBytes: L
         }
     }
 
-    @Synchronized
-    fun append(question: Question) {
+    /** Announces [question], asked in the project at [projectPath]. */
+    fun append(question: Question, projectPath: String): Unit = synchronized(LOCK) {
         touch()
-        val bytes = (line(question) + "\n").toByteArray()
+        val bytes = (line(question, projectPath) + "\n").toByteArray()
         val size = file.fileSize()
         if (size == 0L || size + bytes.size <= maxBytes) {
             Files.write(file, bytes, StandardOpenOption.APPEND)
@@ -65,21 +64,14 @@ class QuestionFeed(directory: Path, projectPath: String, private val maxBytes: L
 
     companion object {
         const val MAX_BYTES = 64L * 1024
+        const val FILE_NAME = "questions.jsonl"
+        private val LOCK = Any()
 
-        /** Overrides the directory of the feeds, `~/.code-journey/feed`; for tests. */
+        /** Overrides the directory of the feed, `~/.code-journey`; for tests. */
         const val DIRECTORY_PROPERTY = "codejourney.feed.dir"
 
         fun defaultDirectory(): Path = System.getProperty(DIRECTORY_PROPERTY)?.let(Path::of)
-            ?: Path.of(System.getProperty("user.home"), ".code-journey", "feed")
-
-        /**
-         * The first 16 hex digits of the SHA-256 of the project directory's path (UTF-8, `/` separators, no
-         * trailing slash), so `printf %s "$dir" | shasum -a 256 | cut -c1-16` gives the same.
-         */
-        fun fileName(projectPath: String): String {
-            val digest = MessageDigest.getInstance("SHA-256").digest(projectPath.toByteArray())
-            return digest.take(8).joinToString("") { "%02x".format(it) } + ".jsonl"
-        }
+            ?: Path.of(System.getProperty("user.home"), ".code-journey")
 
         /** The shell command that follows [feed], printing a line per question and waiting for a file not yet there. */
         fun followCommand(feed: String): String =
@@ -89,13 +81,15 @@ class QuestionFeed(directory: Path, projectPath: String, private val maxBytes: L
         fun watchInstruction(feed: String?): String? = feed?.let {
             "To hear of questions: unless the Code Journey plugin's monitor is already running in this session, " +
                 "start the Monitor tool with timeout_ms 1800000, description \"Code Journey questions\" and the " +
-                "command `${followCommand(it)}`. Call get_questions on each line it prints, and once now for " +
-                "the questions pending already. When the monitor expires, start it again; do not run two."
+                "command `${followCommand(it)}`. The feed is shared by all projects: on each line call " +
+                "get_questions with claim=true (and owner=<your session id>), and once now for the questions " +
+                "pending already. When the monitor expires, start it again; do not run two."
         }
 
-        fun line(question: Question): String = buildJsonObject {
-            put("v", 1)
+        fun line(question: Question, projectPath: String): String = buildJsonObject {
+            put("v", 2)
             put("question_id", question.id)
+            put("project", projectPath)
             put("journey_id", question.journeyId)
             put("step", question.step)
             put("asked_at", Instant.ofEpochMilli(question.askedAt).toString())

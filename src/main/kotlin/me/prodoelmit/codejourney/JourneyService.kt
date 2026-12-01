@@ -63,8 +63,8 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
 
     val history = JourneyHistory(project.getProjectDataPath(HISTORY_DIRECTORY))
 
-    /** Where new questions are announced; null for a project without a directory. */
-    val feed: QuestionFeed? = project.basePath?.let { QuestionFeed(QuestionFeed.defaultDirectory(), it) }
+    /** Where new questions of every project are announced. */
+    val feed = QuestionFeed(QuestionFeed.defaultDirectory())
 
     private val questionRefresh = Mutex()
 
@@ -116,7 +116,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         }
         refreshQuestions(question.journeyId)
         // Announced last: whoever hears of it finds it.
-        val failure = withContext(Dispatchers.IO) { failureOf { feed?.append(question) } }
+        val failure = withContext(Dispatchers.IO) { failureOf { project.basePath?.let { feed.append(question, it) } } }
         failure?.let {
             withContext(Dispatchers.EDT) {
                 warn("The question is saved, but the agent cannot be told: $it. Use Copy as prompt.")
@@ -157,7 +157,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
             listOf(shown.links.map { it.outcome }),
             reports(listOf(shown.blocks), listOf(shown.style)),
             question.journeyId,
-            feed?.file?.toString(),
+            feed.file.toString(),
         )
         (shown.links + shown.blocks.code.map { it.target }).forEach { it.marker?.dispose() }
         val answered = withContext(Dispatchers.IO) { history.answer(id, answer) }
@@ -293,7 +293,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         request: Long,
         activate: Boolean,
     ): JourneyResult {
-        withContext(Dispatchers.IO) { saving { feed?.touch() } }
+        withContext(Dispatchers.IO) { saving { feed.touch() } }
         val links = steps.map { step -> step.links.orEmpty().map { resolve(it, root) } }
         val loaded = blocks.load(steps, root)
         val styles = blocks.style(loaded)
@@ -330,7 +330,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
             links.map { step -> step.map { it.outcome } },
             reports(loaded, styles),
             id,
-            feed?.file?.toString(),
+            feed.file.toString(),
         )
     }
 

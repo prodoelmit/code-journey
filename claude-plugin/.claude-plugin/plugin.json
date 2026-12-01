@@ -1,7 +1,7 @@
 {
   "name": "code-journey",
-  "version": "0.5.0",
-  "description": "Answers the questions asked in the Code Journey tool window of the IDE: follows the project's question feed from session start.",
+  "version": "0.6.0",
+  "description": "Answers the questions asked in the Code Journey tool window of the IDE, for any project, from any working directory.",
   "author": {
     "name": "Prodo Elmit"
   },

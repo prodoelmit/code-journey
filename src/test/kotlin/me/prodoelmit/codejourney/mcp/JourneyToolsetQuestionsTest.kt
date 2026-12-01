@@ -88,7 +88,10 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
 
     fun testSchemas() {
         fun schema(name: String) = tools.getValue(name).descriptor.inputSchema
-        assertEquals(setOf("journey_id", "status", "projectPath"), schema("get_questions").propertiesSchema.keys)
+        assertEquals(
+            setOf("journey_id", "status", "claim", "owner", "projectPath"),
+            schema("get_questions").propertiesSchema.keys,
+        )
         assertTrue(schema("get_questions").requiredProperties.isEmpty())
         assertEquals(
             setOf("id", "markdown", "links", "code", "diffs", "projectPath"),
@@ -97,6 +100,42 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
         assertEquals(setOf("id", "markdown"), schema("answer_question").requiredProperties)
         assertEquals(setOf("title", "steps"), schema("show_journey").requiredProperties)
         assertTrue("reply_to" in schema("show_journey").propertiesSchema.keys)
+        assertTrue("owner" in schema("show_journey").propertiesSchema.keys)
+    }
+
+    fun testQuestionsAreClaimedByOneOwnerAndCarryTheirProject() {
+        val journey = show("Claimed").text("journey_id")
+        val question = ask(journey, "Who?")
+
+        val plain = call("get_questions", "{}").json()
+        val info = plain.questions().single()
+        assertEquals(project.basePath, info.text("project_path"))
+        assertEquals("null", info.text("claimed_by"))
+        assertEquals("null", plain.text("owner"))
+
+        val first = call("get_questions", """{"claim":true,"owner":"session-a"}""").json()
+        assertEquals("session-a", first.text("owner"))
+        assertEquals(question.id, first.questions().single().text("id"))
+        assertEquals("session-a", first.questions().single().text("claimed_by"))
+        assertTrue(call("get_questions", """{"claim":true,"owner":"session-b"}""").json().questions().isEmpty())
+        // Listing without claiming shows who holds it.
+        assertEquals("session-a", call("get_questions", "{}").json().questions().single().text("claimed_by"))
+        // The holder gets it again, e.g. after a retry.
+        assertEquals(1, call("get_questions", """{"claim":true,"owner":"session-a"}""").json().questions().size)
+        // Without an owner one is made up and returned.
+        assertTrue(call("get_questions", """{"claim":true}""").json().text("owner").startsWith("agent-"))
+        assertTrue("pending" in failure("get_questions", """{"claim":true,"status":"all"}"""))
+
+        call("answer_question", """{"id":"${question.id}","markdown":"Me."}""").json()
+        assertTrue(call("get_questions", """{"claim":true,"owner":"session-b"}""").json().questions().isEmpty())
+    }
+
+    fun testAJourneyShownWithAnOwnerIsOfferedToItFirst() {
+        val journey = show("Mine", ""","owner":"session-a"""").text("journey_id")
+        ask(journey, "Whose?")
+
+        assertTrue(call("get_questions", """{"claim":true,"owner":"session-b"}""").json().questions().isEmpty())
+        assertEquals(1, call("get_questions", """{"claim":true,"owner":"session-a"}""").json().questions().size)
     }
 
     fun testQuestionIsFetchedAnsweredAndNoLongerPending() {

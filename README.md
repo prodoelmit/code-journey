@@ -17,46 +17,57 @@ the clipboard for an agent that is not listening.
 Questions are saved with the history, in `<journey id>.questions.json` beside the journey, and are deleted
 with it. Exported files do not contain them.
 
-- `get_questions(journey_id?, status?)` → `{questions: […], question_feed}`; `status` is `pending` (default),
-  `answered` or `all`. A question has `id, status, question, asked_at, journey_id, journey_title, root, step,
+- `get_questions(journey_id?, status?, claim?, owner?)` → `{questions: […], question_feed, watch, owner}`
+  across **all open projects**; `status` is `pending` (default), `answered` or `all`. A question has `id,
+  project_path, claimed_by, claim_expires_at, status, question, asked_at, journey_id, journey_title, root, step,
   step_title, step_text, selection_kind, selected_text, file, start_line, end_line, anchor, diff, side,
-  in_reply_to, answer, answer_journey_id`; what does not apply is null.
+  in_reply_to, answer, answer_journey_id`; what does not apply is null. The agent passes `project_path` as
+  `projectPath` to the IDE's other tools when reading code.
+- **Claims.** `claim=true` (pending only) atomically hands each pending question nobody holds to the caller
+  and returns just those, plus the ones the caller holds already (renewed). A claim is held in the IDE's
+  memory for 10 minutes and lapses if the question is not answered; answering releases it. `owner` is the
+  caller's session id; without it one is made up and returned as `owner`. Several sessions following the feed
+  therefore answer each question once.
+- `show_journey(…, owner?)`: questions about that journey are offered to `owner` for 20 seconds before any
+  other session can claim them.
 - `answer_question(id, markdown, links?, code?, diffs?)` shows the answer, written like a step, under the
   question → `{question_id, journey_id, step, report}`. A question is answered once.
 - `show_journey(…, reply_to=id)` answers with a whole new journey; each of the two links to the other.
 
 ### Question feed
 
-Each new question appends one line to `~/.code-journey/feed/<key>.jsonl`, `<key>` being the first 16 hex
-digits of the SHA-256 of the project directory's path (`printf %s "$dir" | shasum -a 256 | cut -c1-16`). The
-results of `show_journey`, `reopen_journey`, `list_journeys` and `get_questions` name it as `question_feed`.
+Each new question of any project appends one line to the one global file `~/.code-journey/questions.jsonl`.
+The results of `show_journey`, `reopen_journey`, `list_journeys` and `get_questions` name it as `question_feed`.
 
 ```json
-{"v":1,"question_id":"q-…","journey_id":"j-…","step":2,"asked_at":"2026-12-01T10:15:30.123Z"}
+{"v":2,"question_id":"q-…","project":"/Users/me/M/MuseScore","journey_id":"j-…","step":2,"asked_at":"2026-12-01T10:15:30.123Z"}
 ```
 
-Lines hold ids only. The file (mode 0600) is appended to until it would exceed 64 KB, then atomically
-replaced by a new file holding just the new line, which `tail -F` picks up. A system property
-`codejourney.feed.dir` moves the directory.
+Lines hold ids and the project's path only. The file (mode 0600) is appended to until it would exceed 64 KB,
+then atomically replaced by a new file holding just the new line, which `tail -F` picks up. A system property
+`codejourney.feed.dir` moves the directory. (0.5 had one feed per project under `~/.code-journey/feed/`;
+it is gone.)
 
 `show_journey`, `list_journeys` and `get_questions` also return a `watch` instruction: the Monitor command
 that follows the feed, for any agent that can run one.
 
 ### Claude Code plugin
 
-This repo is a Claude Code marketplace. The plugin in [`claude-plugin/`](claude-plugin) follows the feed of the
-current project from session start to its end (a plugin monitor, interactive sessions only) and carries the
-[skill](claude-plugin/skills/code-journey/SKILL.md) that tells Claude how to answer:
+This repo is a Claude Code marketplace. The plugin in [`claude-plugin/`](claude-plugin) follows the global feed
+from session start to its end (a plugin monitor, interactive sessions only), whatever the working directory,
+and carries the [skill](claude-plugin/skills/code-journey/SKILL.md) that tells Claude how to answer. Start
+Claude Code anywhere: the questions of all projects arrive, and `get_questions(claim=true)` gives each to one
+session only. After updating, check that the plugin shows version 0.6.0 (the version is bumped with every change,
+or Claude Code keeps the cached copy):
 
 ```sh
 claude plugin marketplace add prodoelmit/code-journey
 claude plugin install code-journey@code-journey
 ```
 
-The monitor derives the feed path from `$CLAUDE_PROJECT_DIR` (same key as above; `monitors/follow-feed.sh`), so
-it is best to start Claude Code in the directory the IDE project is open on. From a subdirectory or a symlinked
-path it follows the feed of the nearest ancestor that has one and says so on stderr; otherwise it waits for the
-file to appear.
+The monitor (`monitors/follow-feed.sh`) is a `tail -n0 -F` of the global file and waits for it if it is not
+there yet. Claude Code does not export a session id to monitors or MCP calls; the skill text gets it as
+`${CLAUDE_SESSION_ID}`, which the agent passes as `owner`.
 Other agents: copy the skill, and use the `watch` hint.
 
 ## History

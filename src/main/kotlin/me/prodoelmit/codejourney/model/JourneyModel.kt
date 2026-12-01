@@ -128,12 +128,17 @@ data class JourneyList(
 /** Result of `get_questions`. */
 @Serializable
 data class QuestionList(
-    @property:McpDescription(description = "Oldest first.")
+    @property:McpDescription(description = "Oldest first. With claim=true: only the ones now claimed for `owner`.")
     val questions: List<QuestionInfo>,
     @property:McpDescription(description = "Same as `question_feed` of show_journey.")
     val question_feed: String?,
     @property:McpDescription(description = WATCH_DESCRIPTION)
     val watch: String?,
+    @property:McpDescription(
+        description = "The owner the claims were made for: the `owner` you passed, else one made up; pass it again " +
+            "on later calls. null without claim=true.",
+    )
+    val owner: String?,
 )
 
 private const val WATCH_DESCRIPTION =
@@ -143,6 +148,15 @@ private const val WATCH_DESCRIPTION =
 data class QuestionInfo(
     @property:McpDescription(description = "Pass it to answer_question, or to show_journey as `reply_to`.")
     val id: String,
+    @property:McpDescription(
+        description = "Directory of the IDE project the question was asked in. Pass it as projectPath to the IDE's " +
+            "tools (read_file, search_text, …) when reading code to answer.",
+    )
+    val project_path: String?,
+    @property:McpDescription(description = "Who holds the claim on this question, if anyone; null: nobody.")
+    val claimed_by: String?,
+    @property:McpDescription(description = "ISO-8601 UTC time the claim lapses if the question stays unanswered.")
+    val claim_expires_at: String?,
     @property:McpDescription(description = "pending or answered.")
     val status: String,
     @property:McpDescription(description = "What the user asks.")
