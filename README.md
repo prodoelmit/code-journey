@@ -102,3 +102,7 @@ confirm with *Apply* (restart if asked), and enable the MCP server in *Settings 
 - Mermaid, base64 and remote images are not supported.
 - The approximate search has a cost limit per link. In large repetitive files it covers the lines
   nearest to the hint first and says if it stopped early.
+
+## License
+
+[MIT](LICENSE)
