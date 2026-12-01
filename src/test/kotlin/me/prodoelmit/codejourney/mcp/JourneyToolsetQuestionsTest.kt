@@ -1,0 +1,156 @@
+package me.prodoelmit.codejourney.mcp
+
+import com.intellij.mcpserver.ClientInfo
+import com.intellij.mcpserver.McpCallAdditionalDataElement
+import com.intellij.mcpserver.McpCallInfo
+import com.intellij.mcpserver.McpToolCallResult
+import com.intellij.mcpserver.McpToolCallResultContent
+import com.intellij.mcpserver.McpToolFilter
+import com.intellij.mcpserver.emptyMcpCallHeaders
+import com.intellij.mcpserver.impl.McpServerService
+import com.intellij.mcpserver.impl.util.asTools
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.components.service
+import com.intellij.openapi.project.getProjectDataPath
+import com.intellij.openapi.util.io.FileUtil
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import me.prodoelmit.codejourney.JourneyService
+import me.prodoelmit.codejourney.questions.QuestionSelection
+import me.prodoelmit.codejourney.questions.SelectionKind
+import me.prodoelmit.codejourney.ui.PageSelection
+import java.util.concurrent.Callable
+
+/** The question tools, called the way the IDE's MCP server calls them. */
+class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
+    private val tools by lazy { JourneyToolset().asTools(Json).associateBy { it.descriptor.name } }
+    private val service get() = project.service<JourneyService>()
+
+    override fun setUp() {
+        super.setUp()
+        FileUtil.delete(project.getProjectDataPath(JourneyService.HISTORY_DIRECTORY).toFile())
+    }
+
+    private fun <T> await(action: suspend () -> T): T {
+        val future = ApplicationManager.getApplication().executeOnPooledThread(Callable { runBlocking { action() } })
+        return PlatformTestUtil.waitForFuture(future, 30_000L)
+    }
+
+    private fun call(name: String, arguments: String): McpToolCallResult {
+        val tool = tools.getValue(name)
+        val args = Json.parseToJsonElement(arguments) as JsonObject
+        val info = McpCallInfo(
+            callId = 1,
+            clientInfo = ClientInfo("test", "1"),
+            project = project,
+            mcpToolDescriptor = tool.descriptor,
+            rawArguments = args,
+            meta = JsonObject(emptyMap()),
+            mcpSessionOptions = McpServerService.McpSessionOptions(
+                McpServerService.AskCommandExecutionMode.DONT_ASK,
+                McpToolFilter.AllowAll,
+            ),
+            headers = emptyMcpCallHeaders(),
+            sessionId = null,
+            toolCallId = com.intellij.mcpserver.McpToolCallId("1"),
+        )
+        return await { withContext(McpCallAdditionalDataElement(info)) { tool.call(args) } }
+    }
+
+    private fun McpToolCallResult.json(): JsonObject {
+        assertFalse(content.toString(), isError)
+        val text = (content.single() as McpToolCallResultContent.Text).text
+        return Json.parseToJsonElement(text).jsonObject
+    }
+
+    private fun failure(name: String, arguments: String): String = runCatching { call(name, arguments) }
+        .fold({ assertTrue(it.content.toString(), it.isError); it.content.toString() }, { it.toString() })
+
+    private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
+
+    private fun JsonObject.questions() = getValue("questions").jsonArray.map { it.jsonObject }
+
+    private fun show(title: String, extra: String = "") =
+        call("show_journey", """{"title":"$title","steps":[{"text":"prose of it","title":"S"}]$extra}""").json()
+
+    private fun ask(journey: String, text: String) = await {
+        val selection = QuestionSelection(SelectionKind.CODE, "x", "a.cpp", 4, 5, "x()")
+        service.ask(PageSelection(journey, 1, selection), text)
+    }
+
+    fun testSchemas() {
+        fun schema(name: String) = tools.getValue(name).descriptor.inputSchema
+        assertEquals(setOf("journey_id", "status", "projectPath"), schema("get_questions").propertiesSchema.keys)
+        assertTrue(schema("get_questions").requiredProperties.isEmpty())
+        assertEquals(
+            setOf("id", "markdown", "links", "code", "diffs", "projectPath"),
+            schema("answer_question").propertiesSchema.keys,
+        )
+        assertEquals(setOf("id", "markdown"), schema("answer_question").requiredProperties)
+        assertEquals(setOf("title", "steps"), schema("show_journey").requiredProperties)
+        assertTrue("reply_to" in schema("show_journey").propertiesSchema.keys)
+    }
+
+    fun testQuestionIsFetchedAnsweredAndNoLongerPending() {
+        val shown = show("Asked about")
+        val journey = shown.text("journey_id")
+        assertEquals(service.feed!!.file.toString(), shown.text("question_feed"))
+        assertEquals(shown.text("question_feed"), call("list_journeys", "{}").json().text("question_feed"))
+        val question = ask(journey, "Why?")
+
+        val pending = call("get_questions", "{}").json()
+        assertEquals(shown.text("question_feed"), pending.text("question_feed"))
+        val info = pending.questions().single()
+        val expected = mapOf(
+            "id" to question.id, "status" to "pending", "question" to "Why?", "journey_id" to journey,
+            "journey_title" to "Asked about", "step" to "1", "step_title" to "S", "step_text" to "prose of it",
+            "selection_kind" to "code", "selected_text" to "x", "file" to "a.cpp", "start_line" to "4",
+            "end_line" to "5", "anchor" to "x()", "answer" to "null",
+        )
+        assertEquals(expected, expected.keys.associateWith { info.text(it) })
+        assertTrue(call("get_questions", """{"journey_id":"j-0-0"}""").json().questions().isEmpty())
+
+        val answer = call(
+            "answer_question",
+            """{"id":"${question.id}","markdown":"See [it](link:1) and [no](link:2).",
+                "links":[{"file":"missing.cpp","anchor":"x"}]}""",
+        ).json()
+
+        assertEquals(journey, answer.text("journey_id"))
+        val report = answer.getValue("report").jsonObject
+        assertEquals("file_not_found", report.getValue("links").jsonArray.single().jsonObject.text("status"))
+        assertEquals("link:2", report.getValue("bad_references").jsonArray.single().jsonObject.text("reference"))
+        assertTrue(call("get_questions", "{}").json().questions().isEmpty())
+        val done = call("get_questions", """{"status":"answered"}""").json().questions().single()
+        assertEquals("See [it](link:1) and [no](link:2).", done.text("answer"))
+        assertEquals(1, call("get_questions", """{"status":"all"}""").json().questions().size)
+        val again = failure("answer_question", """{"id":"${question.id}","markdown":"again"}""")
+        assertTrue(again, "answered already" in again)
+    }
+
+    fun testShowJourneyRepliesToAQuestion() {
+        val journey = show("Asked about").text("journey_id")
+        val question = ask(journey, "All of it?")
+
+        val reply = show("Reply", ""","reply_to":"${question.id}"""")
+
+        val done = call("get_questions", """{"status":"all"}""").json().questions().single()
+        assertEquals(reply.text("journey_id"), done.text("answer_journey_id"))
+        val unknown = failure("show_journey", """{"title":"t","steps":[{"text":"t"}],"reply_to":"q-none"}""")
+        assertTrue(unknown, "No question" in unknown)
+        assertEquals("Reply", service.journey!!.title)
+    }
+
+    fun testBadArguments() {
+        assertTrue("status" in failure("get_questions", """{"status":"new"}"""))
+        assertTrue("No question" in failure("answer_question", """{"id":"q-none","markdown":"m"}"""))
+        assertTrue("blank" in failure("answer_question", """{"id":"q-none","markdown":" "}"""))
+    }
+}

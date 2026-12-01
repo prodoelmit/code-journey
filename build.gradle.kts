@@ -39,6 +39,11 @@ kotlin {
     jvmToolchain(25)
 }
 
+// Tests must not write question feeds into the home directory.
+tasks.test {
+    systemProperty("codejourney.feed.dir", layout.buildDirectory.dir("test-feed").get().asFile.path)
+}
+
 intellijPlatform {
     buildSearchableOptions = false
 

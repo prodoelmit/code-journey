@@ -26,6 +26,8 @@ fun journeyResult(
     steps: List<JourneyStep>,
     outcomes: List<List<LinkOutcome>>,
     reports: List<StepReport> = emptyList(),
+    journeyId: String? = null,
+    feed: String? = null,
 ): JourneyResult {
     val locations = mutableListOf<LinkLocation>()
     val problems = mutableListOf<LinkProblem>()
@@ -82,6 +84,8 @@ fun journeyResult(
         }
     }
     return JourneyResult(
+        journey_id = journeyId,
+        question_feed = feed,
         total_links = locations.size,
         resolved = locations.size - problems.size,
         links = locations,

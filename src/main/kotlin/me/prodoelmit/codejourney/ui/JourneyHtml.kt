@@ -8,9 +8,29 @@ import org.intellij.markdown.html.HtmlGenerator
 import org.intellij.markdown.parser.MarkdownParser
 
 /** What a `journey://` href points at. */
-enum class TargetKind(val segment: String) { LINK("link"), CODE("code"), DIFF("diff"), IMAGE("image") }
+enum class TargetKind(val segment: String) {
+    LINK("link"),
+    CODE("code"),
+    DIFF("diff"),
+    IMAGE("image"),
 
-/** @param step 0-based, @param index 0-based among the step's targets of this [kind] */
+    /** The code a question was asked about; for this and the next two the index counts questions. */
+    QUESTION("question"),
+
+    /** Copies a question as a prompt. */
+    PROMPT("prompt"),
+
+    /** The journey answering a question. */
+    REPLY("reply"),
+
+    /** The journey whose question the shown one answers. */
+    PARENT("parent"),
+}
+
+/**
+ * @param step 0-based unit: a step, or after the steps the answer to a question; 0 for question targets
+ * @param index 0-based among the step's targets of this [kind]
+ */
 data class Target(val kind: TargetKind, val step: Int, val index: Int)
 
 /** A fenced block of the prose that names a language. */
@@ -47,6 +67,10 @@ object JourneyHtml {
     /** Readable on both light and dark backgrounds. */
     private const val BROKEN_COLOR = "#DB5C5C"
     private const val DOUBTFUL_COLOR = "#C4841D"
+
+    /** How much of the selected text a question repeats. */
+    private const val QUOTE_LINES = 6
+    private const val QUOTE_WIDTH = 120
 
     /** Tags that make a Swing HTML view load resources or instantiate components. */
     private const val FORBIDDEN = "img|image|iframe|object|frameset|frame|embed|applet|link|meta|base"
@@ -92,10 +116,13 @@ object JourneyHtml {
     fun isDeadReference(href: String): Boolean = href.startsWith(LINK_CITATION) || href.startsWith(DIFF_CITATION)
 
     /** What hovering over [href] should say; null where there is nothing to warn about. */
-    fun tooltip(href: String, steps: List<StepView>): String? {
+    fun tooltip(href: String, steps: List<StepView>, questions: List<QuestionView> = emptyList()): String? {
         if (isDeadReference(href)) return "Dead link: this step has no $href"
         val target = parseHref(href) ?: return null
-        val step = steps.getOrNull(target.step) ?: return null
+        // The answers are units that follow the steps.
+        val step = steps.getOrNull(target.step)
+            ?: questions.getOrNull(target.step - steps.size)?.answer
+            ?: return null
         return when (target.kind) {
             TargetKind.LINK -> {
                 val link = step.links.getOrNull(target.index) ?: return null
@@ -106,6 +133,7 @@ object JourneyHtml {
             TargetKind.CODE -> step.code.getOrNull(target.index)?.problems?.let(::describe)
             TargetKind.DIFF -> step.diffs.getOrNull(target.index)?.problems?.let(::describe)
             TargetKind.IMAGE -> step.images.getOrNull(target.index)?.problem?.let { describe(listOf(it)) }
+            TargetKind.QUESTION, TargetKind.PROMPT, TargetKind.REPLY, TargetKind.PARENT -> null
         }
     }
 
@@ -116,33 +144,60 @@ object JourneyHtml {
         status.replace('_', ' ').replaceFirstChar { it.uppercase() } +
             message.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
 
-    fun render(title: String, steps: List<StepView>): String = html(blocks(title, steps))
+    /** @param parent title of the journey whose question this one answers */
+    fun render(
+        title: String,
+        steps: List<StepView>,
+        questions: List<QuestionView> = emptyList(),
+        parent: String? = null,
+    ): String = html(blocks(title, steps, questions, parent))
 
-    /** Per step: heading, prose, code excerpts, inline diffs, links and the list of diffs. */
-    fun blocks(title: String, steps: List<StepView>): List<Block> = buildList {
+    /** Per step: heading, prose, code excerpts, inline diffs, links and the list of diffs, questions. */
+    fun blocks(
+        title: String,
+        steps: List<StepView>,
+        questions: List<QuestionView> = emptyList(),
+        parent: String? = null,
+    ): List<Block> = buildList {
         add(Block.Heading(2, title))
+        if (parent != null) add(Block.Parent(href(Target(TargetKind.PARENT, 0, 0)), parent))
         steps.forEachIndexed { stepIndex, step ->
-            add(Block.Heading(3, stepHeading(stepIndex + 1, step.title)))
-            add(Block.Prose(prose(step, stepIndex)))
-            step.code.forEachIndexed { index, code ->
-                add(codeBlock(href(Target(TargetKind.CODE, stepIndex, index)), code))
-            }
-            step.diffs.forEachIndexed { index, diff ->
-                val hunks = diff.hunks ?: return@forEachIndexed
-                val href = href(Target(TargetKind.DIFF, stepIndex, index))
-                add(Block.DiffHunks(href, diffLabel(diff), hunks, diff.problems))
-            }
-            if (step.links.isNotEmpty() || step.diffs.isNotEmpty()) {
+            add(Block.Heading(3, stepHeading(stepIndex + 1, step.title), stepIndex))
+            addAll(content(step, stepIndex))
+            questions.forEachIndexed { index, question ->
+                if (question.step != stepIndex) return@forEachIndexed
                 add(
-                    Block.LinkList(
-                        step.links.mapIndexed { index, link -> Block.LinkList.Item(href(stepIndex, index), link) },
-                        step.diffs.mapIndexed { index, diff ->
-                            val href = href(Target(TargetKind.DIFF, stepIndex, index))
-                            Block.LinkList.DiffItem(href, diffLabel(diff), diff.problems)
-                        },
+                    Block.Question(
+                        index,
+                        question,
+                        question.answer?.let { content(it, steps.size + index) }.orEmpty(),
                     ),
                 )
             }
+        }
+    }
+
+    /** What a step, or an answer, shows under its heading. */
+    private fun content(step: StepView, unit: Int): List<Block> = buildList {
+        add(Block.Prose(prose(step, unit)))
+        step.code.forEachIndexed { index, code ->
+            add(codeBlock(href(Target(TargetKind.CODE, unit, index)), code))
+        }
+        step.diffs.forEachIndexed { index, diff ->
+            val hunks = diff.hunks ?: return@forEachIndexed
+            val href = href(Target(TargetKind.DIFF, unit, index))
+            add(Block.DiffHunks(href, diffLabel(diff), hunks, diff.problems))
+        }
+        if (step.links.isNotEmpty() || step.diffs.isNotEmpty()) {
+            add(
+                Block.LinkList(
+                    step.links.mapIndexed { index, link -> Block.LinkList.Item(href(unit, index), link) },
+                    step.diffs.mapIndexed { index, diff ->
+                        val href = href(Target(TargetKind.DIFF, unit, index))
+                        Block.LinkList.DiffItem(href, diffLabel(diff), diff.problems)
+                    },
+                ),
+            )
         }
     }
 
@@ -158,34 +213,95 @@ object JourneyHtml {
 
     fun html(blocks: List<Block>): String = buildString {
         append("<html><body>")
+        var inStep = false
         for (block in blocks) {
-            when (block) {
-                is Block.Heading -> append("<h${block.level}>").append(escape(block.text)).append("</h${block.level}>")
-                is Block.Prose -> append(block.html)
-                is Block.Code -> {
-                    appendHeader(block.href, block.label, block.location, block.problems)
-                    if (block.lines.isNotEmpty()) append(StyledCode.html(block.lines, block.firstLine))
-                }
+            if (block is Block.Heading && block.step != null) {
+                if (inStep) append("</div>")
+                inStep = true
+                append("<div id=\"").append(PageSelection.stepId(block.step)).append("\">")
+            }
+            appendBlock(block)
+        }
+        if (inStep) append("</div>")
+        append("</body></html>")
+    }
 
-                is Block.DiffHunks -> {
-                    appendHeader(block.href, "Diff: ${block.label}", null, block.problems)
-                    if (block.lines.isNotEmpty()) append(StyledCode.html(block.lines))
-                }
-
-                is Block.LinkList -> {
-                    append("<ul>")
-                    block.links.forEach { appendLink(it.href, it.link) }
-                    block.diffs.forEach {
-                        append("<li><a href=\"").append(it.href).append("\">")
-                        append(mark(escape("Diff: ${it.label}"), it.problems)).append("</a>")
-                        appendProblems(it.problems)
-                        append("</li>")
-                    }
-                    append("</ul>")
+    private fun StringBuilder.appendBlock(block: Block) {
+        when (block) {
+            is Block.Heading -> append("<h${block.level}>").append(escape(block.text)).append("</h${block.level}>")
+            is Block.Prose -> append(block.html)
+            is Block.Code -> {
+                appendHeader(block.href, block.label, block.location, block.problems)
+                if (block.lines.isNotEmpty()) {
+                    append(StyledCode.html(block.lines, block.firstLine, elementId(block.href)))
                 }
             }
+
+            is Block.DiffHunks -> {
+                appendHeader(block.href, "Diff: ${block.label}", null, block.problems)
+                if (block.lines.isNotEmpty()) append(StyledCode.html(block.lines, id = elementId(block.href)))
+            }
+
+            is Block.LinkList -> {
+                append("<ul>")
+                block.links.forEach { appendLink(it.href, it.link) }
+                block.diffs.forEach {
+                    append("<li><a href=\"").append(it.href).append("\">")
+                    append(mark(escape("Diff: ${it.label}"), it.problems)).append("</a>")
+                    appendProblems(it.problems)
+                    append("</li>")
+                }
+                append("</ul>")
+            }
+
+            is Block.Parent -> {
+                append("<p>Answers a question about <a href=\"").append(block.href).append("\">")
+                append(escape(block.title)).append("</a></p>")
+            }
+
+            is Block.Question -> appendQuestion(block)
         }
-        append("</body></html>")
+    }
+
+    private fun elementId(href: String): String? = parseHref(href)?.let(PageSelection::blockId)
+
+    private fun StringBuilder.appendQuestion(block: Block.Question) {
+        val view = block.view
+        fun href(kind: TargetKind) = href(Target(kind, 0, block.index))
+        fun lines(text: String) = escape(text).replace("\n", "<br>")
+        append("<div id=\"").append(PageSelection.questionId(block.index)).append("\">")
+        append("<p><b>Question</b> &middot; <i>").append(if (view.answered) "answered" else "pending").append("</i>")
+        if (view.location != null) {
+            append(" &middot; ")
+            val status = view.locationStatus
+            if (status == null) {
+                append("<code>").append(escape(view.location)).append("</code>")
+            } else {
+                append("<a href=\"").append(href(TargetKind.QUESTION)).append("\">")
+                append(mark(escape(view.location), status)).append("</a>")
+            }
+        }
+        append(" &middot; <a href=\"").append(href(TargetKind.PROMPT)).append("\">Copy as prompt</a></p>")
+        val quoted = view.selected.split('\n')
+        val quote = quoted.take(QUOTE_LINES).joinToString("\n") { it.take(QUOTE_WIDTH) }
+        append("<blockquote><i>").append(lines(quote))
+        if (quote != view.selected) append("&hellip;")
+        append("</i></blockquote>")
+        append("<p><b>").append(lines(view.question)).append("</b></p>")
+        when {
+            !view.answered -> append(
+                "<p><i>Waiting for the agent. If it does not react, tell it &quot;check questions&quot;.</i></p>",
+            )
+
+            view.answer != null -> block.answer.forEach { appendBlock(it) }
+            view.replyTitle != null -> {
+                append("<p>Answered by the journey <a href=\"").append(href(TargetKind.REPLY)).append("\">")
+                append(escape(view.replyTitle)).append("</a></p>")
+            }
+
+            else -> append("<p><i>Answered by a journey that is not in the history any more.</i></p>")
+        }
+        append("</div>")
     }
 
     fun escape(s: String): String = s

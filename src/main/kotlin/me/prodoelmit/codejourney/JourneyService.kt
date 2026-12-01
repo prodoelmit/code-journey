@@ -23,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.prodoelmit.codejourney.diff.DiffOpener
 import me.prodoelmit.codejourney.history.JourneyHistory
@@ -32,10 +34,15 @@ import me.prodoelmit.codejourney.model.JourneyLink
 import me.prodoelmit.codejourney.model.JourneyResult
 import me.prodoelmit.codejourney.model.JourneyStep
 import me.prodoelmit.codejourney.model.LinkStatus
+import me.prodoelmit.codejourney.questions.Question
+import me.prodoelmit.codejourney.questions.QuestionException
+import me.prodoelmit.codejourney.questions.QuestionFeed
+import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.model.StepReport
 import me.prodoelmit.codejourney.model.journeyResult
 import me.prodoelmit.codejourney.resolve.AnchorResolver
 import me.prodoelmit.codejourney.resolve.LinkOutcome
+import me.prodoelmit.codejourney.ui.PageSelection
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -55,6 +62,11 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         private set
 
     val history = JourneyHistory(project.getProjectDataPath(HISTORY_DIRECTORY))
+
+    /** Where new questions are announced; null for a project without a directory. */
+    val feed: QuestionFeed? = project.basePath?.let { QuestionFeed(QuestionFeed.defaultDirectory(), it) }
+
+    private val questionRefresh = Mutex()
 
     /** Numbers the requests to show something; the latest one wins. */
     private val requests = AtomicLong()
@@ -76,12 +88,130 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         Disposer.register(parent) { listeners.remove(listener) }
     }
 
-    /** Shows a new journey and adds it to the history. */
-    suspend fun show(title: String, steps: List<JourneyStep>, root: String?): JourneyResult {
+    /**
+     * Shows a new journey and adds it to the history.
+     *
+     * @param replyTo a pending question this journey answers
+     * @throws QuestionException if [replyTo] cannot be answered; nothing is shown then
+     */
+    suspend fun show(
+        title: String,
+        steps: List<JourneyStep>,
+        root: String?,
+        replyTo: String? = null,
+    ): JourneyResult {
         val request = requests.incrementAndGet()
-        val record = withContext(Dispatchers.IO) { saving { history.add(title, steps, root) } }
+        val record = withContext(Dispatchers.IO) { saving { history.add(title, steps, root, replyTo) } }
+        if (record == null && replyTo != null) {
+            throw QuestionException("The journey history cannot be written, so the question cannot be answered")
+        }
         refreshEntries()
-        return display(record?.id, title, steps, root, request, activate = true)
+        return display(record?.id, title, steps, root, replyTo, request, activate = true)
+    }
+
+    /** Saves a question about the selected text and announces it in the [feed]. */
+    suspend fun ask(selection: PageSelection, text: String): Question {
+        val question = withContext(Dispatchers.IO) {
+            history.ask(selection.journeyId, selection.step, selection.selection, text)
+        }
+        refreshQuestions(question.journeyId)
+        // Announced last: whoever hears of it finds it.
+        val failure = withContext(Dispatchers.IO) { failureOf { feed?.append(question) } }
+        failure?.let {
+            withContext(Dispatchers.EDT) {
+                warn("The question is saved, but the agent cannot be told: $it. Use Copy as prompt.")
+            }
+        }
+        return question
+    }
+
+    /** [ask] for the user interface: says why a question could not be saved. */
+    fun submit(selection: PageSelection, text: String): Job = scope.launch {
+        val problem = try {
+            ask(selection, text)
+            null
+        } catch (e: QuestionException) {
+            e.message
+        } catch (e: IOException) {
+            LOG.warn("Cannot save the question", e)
+            e.message
+        }
+        // The text goes along, so that it is not lost with the popup.
+        problem?.let { withContext(Dispatchers.EDT) { warn("Cannot ask \"$text\": $it") } }
+    }
+
+    /**
+     * Puts [answer] under the pending question [id] and reports on its links and blocks.
+     *
+     * @throws QuestionException if there is no such question or it is answered
+     * @throws IOException if the answer cannot be saved
+     */
+    suspend fun answer(id: String, answer: JourneyStep): Pair<Question, JourneyResult> {
+        val (question, root) = withContext(Dispatchers.IO) {
+            val question = history.pending(id)
+            question to history.get(question.journeyId)?.root
+        }
+        val shown = locate(answer, root)
+        val report = journeyResult(
+            listOf(answer),
+            listOf(shown.links.map { it.outcome }),
+            reports(listOf(shown.blocks), listOf(shown.style)),
+            question.journeyId,
+            feed?.file?.toString(),
+        )
+        (shown.links + shown.blocks.code.map { it.target }).forEach { it.marker?.dispose() }
+        val answered = withContext(Dispatchers.IO) { history.answer(id, answer) }
+        refreshQuestions(answered.journeyId)
+        return answered to report
+    }
+
+    private suspend fun locate(step: JourneyStep, root: String?): ShownAnswer {
+        val links = step.links.orEmpty().map { resolve(it, root) }
+        val loaded = blocks.load(listOf(step), root)
+        return ShownAnswer(step, links, loaded.single(), blocks.style(loaded).single())
+    }
+
+    /** The questions of a journey, located in the code; what is [known] and unchanged is kept. */
+    private suspend fun locateQuestions(
+        journeyId: String,
+        root: String?,
+        known: List<ShownQuestion>,
+    ): List<ShownQuestion> {
+        val saved = withContext(Dispatchers.IO) {
+            saving {
+                history.questions(journeyId).map { it to it.answerJourneyId?.let(history::get)?.title }
+            }
+        } ?: return known
+        return saved.map { (question, replyTitle) ->
+            known.firstOrNull { it.question == question && it.replyTitle == replyTitle } ?: ShownQuestion(
+                question,
+                question.selection.let { selected ->
+                    val file = selected.file
+                    val anchor = selected.anchor
+                    // The removed lines of a diff are not in the file to be found.
+                    if (file == null || anchor == null || selected.side == "before") null
+                    else resolve(JourneyLink(file, anchor, selected.startLine), root)
+                },
+                question.answer?.let { locate(it, root) },
+                replyTitle,
+            )
+        }
+    }
+
+    /** Shows what is saved about the questions of the journey [journeyId], if it is the one shown. */
+    private suspend fun refreshQuestions(journeyId: String) = questionRefresh.withLock {
+        val shown = journey?.takeIf { it.id == journeyId } ?: return@withLock
+        val found = locateQuestions(journeyId, shown.root, shown.questions)
+        withContext(Dispatchers.EDT) {
+            val previous = shown.questions
+            val current = journey === shown
+            val dropped = if (current) previous - found.toSet() else found - previous.toSet()
+            dropped.flatMap { it.markers() }.forEach { it.dispose() }
+            if (current && found != previous) {
+                shown.questions = found
+                changed()
+            }
+        }
     }
 
     /** Shows a history entry again, locating everything in the current code; null if there is no such entry. */
@@ -151,7 +281,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
     }
 
     private suspend fun display(record: JourneyRecord, request: Long, activate: Boolean) =
-        display(record.id, record.title, record.steps, record.root, request, activate)
+        display(record.id, record.title, record.steps, record.root, record.replyTo, request, activate)
 
     /** Locates everything [steps] name and shows it, unless a later request has been shown meanwhile. */
     private suspend fun display(
@@ -159,13 +289,24 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         title: String,
         steps: List<JourneyStep>,
         root: String?,
+        replyTo: String?,
         request: Long,
         activate: Boolean,
     ): JourneyResult {
+        withContext(Dispatchers.IO) { saving { feed?.touch() } }
         val links = steps.map { step -> step.links.orEmpty().map { resolve(it, root) } }
         val loaded = blocks.load(steps, root)
         val styles = blocks.style(loaded)
-        val shown = Journey(id, title, steps, root, links, loaded, styles)
+        val parent = replyTo?.let {
+            withContext(Dispatchers.IO) {
+                saving {
+                    history.question(it)?.let { asked -> history.get(asked.journeyId) }
+                        ?.let { record -> ParentJourney(record.id, record.title) }
+                }
+            }
+        }
+        val shown = Journey(id, title, steps, root, links, loaded, styles, parent)
+        if (id != null) shown.questions = locateQuestions(id, root, emptyList())
         val current = withContext(Dispatchers.EDT) {
             if (request < shownRequest) {
                 shown.markers().forEach { it.dispose() }
@@ -179,8 +320,18 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
             if (activate) ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.activate(null, false)
             true
         }
-        if (current && id != null) withContext(Dispatchers.IO) { saving { history.markShown(id, request) } }
-        return journeyResult(steps, links.map { step -> step.map { it.outcome } }, reports(loaded, styles))
+        if (current && id != null) {
+            // A question may have been asked or answered while this was being located.
+            refreshQuestions(id)
+            withContext(Dispatchers.IO) { saving { history.markShown(id, request) } }
+        }
+        return journeyResult(
+            steps,
+            links.map { step -> step.map { it.outcome } },
+            reports(loaded, styles),
+            id,
+            feed?.file?.toString(),
+        )
     }
 
     private suspend fun refreshEntries() {
@@ -218,9 +369,12 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         val shown = journey ?: return
         scope.launch {
             val styles = blocks.style(shown.blocks)
+            val answers = shown.questions.mapNotNull { it.answer }
+            val answerStyles = blocks.style(answers.map { it.blocks })
             withContext(Dispatchers.EDT) {
                 if (journey !== shown) return@withContext
                 shown.styles = styles
+                answers.zip(answerStyles).forEach { (answer, style) -> answer.style = style }
                 changed()
             }
         }

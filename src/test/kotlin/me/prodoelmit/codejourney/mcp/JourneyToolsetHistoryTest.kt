@@ -68,7 +68,10 @@ class JourneyToolsetHistoryTest : BasePlatformTestCase() {
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
 
     fun testToolsAndTheirSchemas() {
-        assertEquals(setOf("show_journey", "list_journeys", "reopen_journey"), tools.keys)
+        assertEquals(
+            setOf("show_journey", "list_journeys", "reopen_journey", "get_questions", "answer_question"),
+            tools.keys,
+        )
         // The IDE adds `projectPath` to every tool.
         val list = tools.getValue("list_journeys").descriptor.inputSchema
         assertEquals(setOf("projectPath"), list.propertiesSchema.keys)

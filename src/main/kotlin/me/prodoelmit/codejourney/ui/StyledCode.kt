@@ -64,9 +64,14 @@ object StyledCode {
         return line.copy(runs = runs + StyledRun("…"))
     }
 
-    /** @param firstNumber number of the first line; null for a block without line numbers */
-    fun html(lines: List<StyledLine>, firstNumber: Int? = null): String = buildString {
-        append("<pre>")
+    /**
+     * @param firstNumber number of the first line; null for a block without line numbers
+     * @param id of the element; needs no escaping
+     */
+    fun html(lines: List<StyledLine>, firstNumber: Int? = null, id: String? = null): String = buildString {
+        append("<pre")
+        if (id != null) append(" id=\"").append(id).append('"')
+        append('>')
         val width = firstNumber?.let { (it + lines.size - 1).toString().length } ?: 0
         lines.forEachIndexed { index, line ->
             if (index > 0) append('\n')

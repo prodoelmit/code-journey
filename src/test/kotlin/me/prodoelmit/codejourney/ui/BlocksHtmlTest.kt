@@ -55,7 +55,7 @@ class BlocksHtmlTest {
         assertTrue(html, "<a href=\"journey://diff/0/0\">one</a>" in html)
         assertTrue(html, Regex("journey://diff/0/1\"><span style=\"color: #\\w+\">&#10007; two</span>") in html)
         assertTrue(html, Regex("href=\"diff:3\"><span style=\"color: #\\w+\">&#10007; three</span>") in html)
-        assertTrue(html, "Diff: a.cpp (HEAD → working tree)</a></p><pre>" in html)
+        assertTrue(html, "Diff: a.cpp (HEAD → working tree)</a></p><pre id=\"cj-diff-0-0\">" in html)
         assertTrue(html, "<span style=\"background-color: #113311\">+new</span></pre>" in html)
         assertTrue(html, "<li><a href=\"journey://diff/0/1\">" in html && "Unknown ref: No such revision" in html)
         assertEquals(listOf("diff:3"), JourneyHtml.deadReferences("[one](diff:1) [three](diff:3)", 0, 2))

@@ -5,8 +5,11 @@ import me.prodoelmit.codejourney.model.Problem
 
 /** A piece of the rendered page, in reading order. */
 sealed interface Block {
-    /** @param text plain text */
-    data class Heading(val level: Int, val text: String) : Block
+    /**
+     * @param text plain text
+     * @param step 0-based, for the heading that starts a step
+     */
+    data class Heading(val level: Int, val text: String, val step: Int? = null) : Block
 
     /** @param html rendered, sanitized markdown */
     data class Prose(val html: String) : Block
@@ -33,6 +36,12 @@ sealed interface Block {
         val lines: List<StyledLine>,
         val problems: List<Problem>,
     ) : Block
+
+    /** The way back from a journey that answers a question. */
+    data class Parent(val href: String, val title: String) : Block
+
+    /** @param index 0-based among the journey's questions, @param answer what shows the answer */
+    data class Question(val index: Int, val view: QuestionView, val answer: List<Block>) : Block
 
     data class LinkList(val links: List<Item>, val diffs: List<DiffItem>) : Block {
         data class Item(val href: String, val link: LinkView)
@@ -84,4 +93,22 @@ data class StepView(
     val images: List<ImageView> = emptyList(),
     /** Parallel to [JourneyHtml.fences] of [text]; a missing entry is shown plain. */
     val fences: List<List<StyledLine>> = emptyList(),
+)
+
+/**
+ * @param step 0-based step the question is under
+ * @param location file and lines of selected code
+ * @param locationStatus how well that code was found; null if there is nothing to open
+ * @param answer null if pending or answered by a journey
+ * @param replyTitle title of the journey that answers the question
+ */
+data class QuestionView(
+    val step: Int,
+    val question: String,
+    val selected: String,
+    val answered: Boolean,
+    val location: String? = null,
+    val locationStatus: LinkStatus? = null,
+    val answer: StepView? = null,
+    val replyTitle: String? = null,
 )

@@ -9,6 +9,7 @@ import me.prodoelmit.codejourney.model.JourneyDiff
 import me.prodoelmit.codejourney.model.JourneyLink
 import me.prodoelmit.codejourney.model.JourneyStep
 import me.prodoelmit.codejourney.model.Problem
+import me.prodoelmit.codejourney.questions.Question
 import me.prodoelmit.codejourney.resolve.LinkOutcome
 import me.prodoelmit.codejourney.ui.Fence
 import me.prodoelmit.codejourney.ui.ImageRef
@@ -86,7 +87,40 @@ class StepStyle(
     class DiffStyle(val hunks: List<StyledLine>?, val problems: List<Problem>)
 }
 
-/** @param id of the history entry this was shown from; null if it could not be saved */
+/** The answer under a question, located in the code like a step. */
+class ShownAnswer(
+    val step: JourneyStep,
+    val links: List<ResolvedLink>,
+    val blocks: ShownStep,
+    @Volatile var style: StepStyle,
+)
+
+/**
+ * @param target where the selected code is; null for a selection that is not of code
+ * @param replyTitle title of the journey answering the question; null if there is none in the history
+ */
+class ShownQuestion(
+    val question: Question,
+    val target: ResolvedLink?,
+    val answer: ShownAnswer?,
+    val replyTitle: String?,
+) {
+    fun markers(): List<RangeMarker> {
+        val targets = listOfNotNull(target) +
+            answer?.let { it.links + it.blocks.code.map(ShownCode::target) }.orEmpty()
+        return targets.mapNotNull { it.marker }
+    }
+}
+
+/** The journey that asked the question this journey answers. */
+data class ParentJourney(val id: String, val title: String)
+
+/**
+ * The shown journey. Its steps and the answers under its questions are its *units*, numbered through:
+ * first the [steps], then one per entry of [questions].
+ *
+ * @param id of the history entry this was shown from; null if it could not be saved
+ */
 class Journey(
     val id: String?,
     val title: String,
@@ -98,13 +132,26 @@ class Journey(
     val blocks: List<ShownStep>,
     /** Parallel to [steps]; replaced on the EDT when the colour scheme changes. */
     @Volatile var styles: List<StepStyle>,
+    val parent: ParentJourney? = null,
 ) {
-    private val images by lazy {
-        blocks.flatMap { it.images }.mapNotNull { shown -> shown.loaded.image?.let { shown.url to it } }.toMap()
-    }
+    /** In the order asked; written on the EDT only once the journey is shown. */
+    @Volatile
+    var questions: List<ShownQuestion> = emptyList()
 
-    fun image(url: String) = images[url]
+    private val stepImages by lazy { images(blocks) }
+
+    fun image(url: String) = stepImages[url] ?: images(questions.mapNotNull { it.answer?.blocks })[url]
+
+    private fun images(shown: List<ShownStep>) =
+        shown.flatMap { it.images }.mapNotNull { image -> image.loaded.image?.let { image.url to it } }.toMap()
+
+    private fun answer(unit: Int) = questions.getOrNull(unit - steps.size)?.answer
+
+    fun shownLinks(unit: Int): List<ResolvedLink>? = links.getOrNull(unit) ?: answer(unit)?.links
+
+    fun shownBlocks(unit: Int): ShownStep? = blocks.getOrNull(unit) ?: answer(unit)?.blocks
 
     fun markers(): List<RangeMarker> =
-        (links.flatten() + blocks.flatMap { step -> step.code.map { it.target } }).mapNotNull { it.marker }
+        (links.flatten() + blocks.flatMap { step -> step.code.map { it.target } }).mapNotNull { it.marker } +
+            questions.flatMap { it.markers() }
 }

@@ -6,6 +6,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import me.prodoelmit.codejourney.model.JourneyStep
+import me.prodoelmit.codejourney.questions.Question
+import me.prodoelmit.codejourney.questions.QuestionException
+import me.prodoelmit.codejourney.questions.QuestionSelection
+import me.prodoelmit.codejourney.questions.QuestionStatus
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -22,6 +26,7 @@ import kotlin.io.path.writeText
  * A `show_journey` call as it was made, with when it was made. Also the format of exported files.
  *
  * @param shownAt milliseconds since the epoch; distinct within a history
+ * @param replyTo the id of the question this journey answers
  */
 @Serializable
 data class JourneyRecord(
@@ -30,7 +35,12 @@ data class JourneyRecord(
     @SerialName("shown_at") val shownAt: Long,
     val steps: List<JourneyStep>,
     val root: String? = null,
+    @SerialName("reply_to") val replyTo: String? = null,
 )
+
+/** The questions about one journey, oldest first. */
+@Serializable
+private data class QuestionFile(val questions: List<Question>)
 
 /** The `show_journey` input read from an imported file; anything else in the file is ignored. */
 @Serializable
@@ -44,6 +54,7 @@ data class JourneySummary(val id: String, val title: String, val shownAt: Long, 
 
 /**
  * The past journeys of a project, one JSON file each in [directory], and which of them was shown last.
+ * The questions about a journey are in a second file beside it and go when the journey goes.
  * Everything here blocks on the disk and throws [IOException] if it cannot be written; not for the EDT.
  */
 class JourneyHistory(private val directory: Path, private val clock: () -> Long = System::currentTimeMillis) {
@@ -58,16 +69,27 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
     fun snapshot(): Snapshot =
         Snapshot(revision, records().map { JourneySummary(it.id, it.title, it.shownAt, it.steps.size) })
 
-    /** Saves a new entry and drops the oldest ones beyond [LIMIT]. */
+    /**
+     * Saves a new entry and drops the oldest ones beyond [LIMIT].
+     *
+     * @param replyTo a pending question the new journey answers
+     */
     @Synchronized
-    fun add(title: String, steps: List<JourneyStep>, root: String?): JourneyRecord {
+    fun add(title: String, steps: List<JourneyStep>, root: String?, replyTo: String? = null): JourneyRecord {
+        val answered = replyTo?.let(::pending)
         val older = records()
         val shownAt = maxOf(clock(), (older.firstOrNull()?.shownAt ?: Long.MIN_VALUE) + 1)
         val id = "j-${shownAt.toString(36)}-${UUID.randomUUID().toString().take(6)}"
-        val record = JourneyRecord(id, title, shownAt, steps, root)
+        val record = JourneyRecord(id, title, shownAt, steps, root, replyTo)
         write(file(id)!!, format.encodeToString(record))
         revision++
-        older.drop(LIMIT - 1).forEach { Files.deleteIfExists(file(it.id)!!) }
+        if (answered != null) {
+            replace(answered.copy(status = QuestionStatus.ANSWERED, answeredAt = clock(), answerJourneyId = id))
+        }
+        older.drop(LIMIT - 1).forEach {
+            Files.deleteIfExists(file(it.id)!!)
+            Files.deleteIfExists(questionFile(it.id))
+        }
         return record
     }
 
@@ -78,6 +100,7 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
     fun delete(id: String): Boolean {
         val file = file(id) ?: return false
         if (!Files.deleteIfExists(file)) return false
+        Files.deleteIfExists(questionFile(id))
         revision++
         if (lastShownId() == id) Files.deleteIfExists(pointer)
         return true
@@ -113,6 +136,75 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
         target.writeText(format.encodeToString(record))
         return true
     }
+
+    /** The questions about the journey [journeyId], oldest first. */
+    @Synchronized
+    fun questions(journeyId: String): List<Question> {
+        if (file(journeyId)?.let(Files::exists) != true) return emptyList()
+        val file = questionFile(journeyId)
+        return try {
+            format.decodeFromString<QuestionFile>(file.readText()).questions.map { it.copy(journeyId = journeyId) }
+        } catch (_: NoSuchFileException) {
+            emptyList()
+        } catch (e: IllegalArgumentException) {
+            // Never written over: that would lose whatever it holds.
+            throw IOException("Not a question file: $file", e)
+        }
+    }
+
+    /** The questions about every journey, oldest first; unreadable files are left out. */
+    @Synchronized
+    fun allQuestions(): List<Question> = records().flatMap {
+        try {
+            questions(it.id)
+        } catch (e: IOException) {
+            LOG.warn("Cannot read the questions of ${it.id}", e)
+            emptyList()
+        }
+    }.sortedBy { it.askedAt }
+
+    fun question(id: String): Question? = allQuestions().firstOrNull { it.id == id }
+
+    /** The question [id], which must still be waiting for its answer. */
+    @Synchronized
+    fun pending(id: String): Question {
+        val question = question(id) ?: throw QuestionException("No question with id $id; see get_questions")
+        if (question.status != QuestionStatus.PENDING) {
+            throw QuestionException("Question $id has been answered already")
+        }
+        return question
+    }
+
+    /** Saves a new question about step [step] (1-based) of the journey [journeyId]. */
+    @Synchronized
+    fun ask(journeyId: String, step: Int, selection: QuestionSelection, text: String): Question {
+        val journey = get(journeyId) ?: throw QuestionException("This journey is not in the history any more")
+        if (step !in 1..journey.steps.size) throw QuestionException("The journey has no step $step")
+        val older = questions(journeyId)
+        val askedAt = clock()
+        val id = "q-${askedAt.toString(36)}-${UUID.randomUUID().toString().take(6)}"
+        val question = Question(id, journeyId, step, selection, text, askedAt)
+        writeQuestions(journeyId, older + question)
+        return question
+    }
+
+    /** Puts [answer] under the pending question [id]. */
+    @Synchronized
+    fun answer(id: String, answer: JourneyStep): Question {
+        val answered = pending(id).copy(status = QuestionStatus.ANSWERED, answer = answer, answeredAt = clock())
+        replace(answered)
+        return answered
+    }
+
+    private fun replace(question: Question) = writeQuestions(
+        question.journeyId,
+        questions(question.journeyId).map { if (it.id == question.id) question else it },
+    )
+
+    private fun writeQuestions(journeyId: String, questions: List<Question>) =
+        write(questionFile(journeyId), format.encodeToString(QuestionFile(questions)))
+
+    private fun questionFile(journeyId: String): Path = directory.resolve("$journeyId.questions.json")
 
     private val pointer: Path get() = directory.resolve("last-shown")
 
