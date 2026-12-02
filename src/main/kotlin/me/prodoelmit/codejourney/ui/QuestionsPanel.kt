@@ -14,6 +14,7 @@ import com.intellij.util.ui.ExtendableHTMLViewFactory
 import com.intellij.util.ui.JBUI
 import me.prodoelmit.codejourney.JourneyService
 import me.prodoelmit.codejourney.ShownQuestion
+import me.prodoelmit.codejourney.questions.QuestionIntent
 import me.prodoelmit.codejourney.questions.QuestionPrompt
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import java.awt.BorderLayout
@@ -58,6 +59,7 @@ class QuestionsPanel(private val project: Project, parent: Disposable) : JPanel(
 
     private fun views() = shown.map { question ->
         val saved = question.question
+        val parent = saved.parentId?.let { id -> shown.indexOfFirst { it.question.id == id } }
         val selected = saved.selection
         val location = selected.file?.let { file ->
             val first = question.target?.outcome?.line ?: selected.startLine
@@ -72,6 +74,8 @@ class QuestionsPanel(private val project: Project, parent: Disposable) : JPanel(
             locationStatus = question.target?.outcome?.status,
             answer = question.answer?.let { stepView(it.step, it.links, it.blocks, it.style) },
             replyTitle = question.replyTitle,
+            parent = parent?.takeIf { it >= 0 },
+            request = saved.intent == QuestionIntent.REQUEST,
             touches = selected.touchesJourney?.let { id ->
                 val title = service.entries.firstOrNull { it.id == id }?.title
                 if (title == null) null else "touches \"$title\", step ${selected.touchesStep ?: 1}"

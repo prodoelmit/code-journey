@@ -1,7 +1,7 @@
 # Code Journey
 
 A JetBrains IDE plugin that lets an agent show a code walkthrough in the IDE. It adds the tools
-`show_journey`, `list_journeys`, `reopen_journey`, `get_questions` and `answer_question` to the IDE's bundled
+`show_journey`, `list_journeys`, `reopen_journey`, `get_questions`, `answer_question` and `subscribe_questions` to the IDE's bundled
 MCP server and renders journeys in the **Code Journey** tool window.
 
 Targets build 263 (CLion and other IDEs with the `com.intellij.mcpServer` plugin).
@@ -9,8 +9,14 @@ Targets build 263 (CLion and other IDEs with the `com.intellij.mcpServer` plugin
 ## Questions
 
 Select text in a journey (prose, a code excerpt, an inline diff, an earlier answer) and choose *Ask About
-Selection* from the context menu, or press `Ctrl+Alt+Shift+/` (`⌘⌥⇧/` with the macOS keymap). Enter asks,
-Shift+Enter breaks the line. The question appears under its step as *pending*, with the selected text and, for
+Selection* from the context menu, or press `Ctrl+Alt+Shift+/` (`⌘⌥⇧/` with the macOS keymap). Enter sends,
+Shift+Enter breaks the line. The popup's drop-down chooses what it is: **Ask** (the agent only explains) or
+**Request** (an action you ask for, such as "mark a TODO"; the agent may do it within its normal permissions and
+reports back in the answer).
+
+**Threads.** Select text in an *answer* (or in a question) and ask or request: the new question is a follow-up
+with `parent_id` and `thread_id` (the root question), shown nested under the answer it follows. The feed line,
+`get_questions` (with the parent's question and answer) and the answer carry it. The question appears under its step as *pending*, with the selected text and, for
 code, its file and line; the answer appears under it. *Copy as prompt* puts the question and its context on
 the clipboard for an agent that is not listening.
 
@@ -27,15 +33,23 @@ with it; editor questions are in `editor.questions.json` (the newest 200). Expor
   (default), `answered` or `all`. A question has `id, kind, project_path, claimed_by, claim_expires_at, status,
   question, asked_at, journey_id, journey_title, root, step, step_title, step_text, selection_kind,
   selected_text, file, start_line, end_line, anchor, language, diff, side, in_reply_to, touches_journey_id,
-  touches_step, answer, answer_journey_id`; what does not apply is null. `kind` is `journey` or `editor`; an
+  touches_step, answer, answer_journey_id, parent_id, thread_id, intent, parent_question, parent_answer`; what does
+  not apply is null. `kind` is `journey` or `editor`; an
   editor question has `journey_id`, `journey_title` and `step` null and `file` relative to `project_path`. The
-  agent passes `project_path` as `projectPath` to the IDE's other tools when reading code. `answer_question`
-  needs no `projectPath` either.
+  agent passes `project_path` as `projectPath` to the IDE's other tools when reading code. The IDE's MCP server
+  resolves a project before **every** tool call, so `get_questions`, `answer_question` and `subscribe_questions`
+  still need a `projectPath` (any open project's; their value is ignored).
 - **Claims.** `claim=true` (pending only) atomically hands each pending question nobody holds to the caller
   and returns just those, plus the ones the caller holds already (renewed). A claim is held in the IDE's
   memory for 10 minutes and lapses if the question is not answered; answering releases it. `owner` is the
   caller's session id; without it one is made up and returned as `owner`. Several sessions following the feed
   therefore answer each question once.
+- **Subscriptions.** `subscribe_questions(owner, projects)` replaces the list of projects a session follows (empty:
+  all again). A project is the **exact** path of an open IDE project, compared after `~`, `..` and symbolic links
+  are resolved; no prefix matching and no repository/worktree identity, since several checkouts of one repository
+  can have different agents. The IDE stores it as `~/.code-journey/subscriptions/<owner>.json`, plus
+  `<owner>.patterns` (one `"project":"<path>"` per line) for the shell monitor. The monitor prints only matching
+  lines, and `get_questions(claim=true, owner)` claims only these projects. No file means every project.
 - `show_journey(…, owner?)`: questions about that journey are offered to `owner` for 20 seconds before any
   other session can claim them.
 - `answer_question(id, markdown, links?, code?, diffs?)` shows the answer, written like a step, under the
@@ -48,10 +62,10 @@ Each new question of any project appends one line to the one global file `~/.cod
 The results of `show_journey`, `reopen_journey`, `list_journeys` and `get_questions` name it as `question_feed`.
 
 ```json
-{"v":2,"question_id":"q-…","project":"/Users/me/M/MuseScore","journey_id":"j-…","step":2,"asked_at":"2026-12-01T10:15:30.123Z"}
+{"v":3,"question_id":"q-…","project":"/Users/me/M/MuseScore","kind":"journey","journey_id":"j-…","step":2,"asked_at":"2026-12-01T10:15:30.123Z","parent_id":null,"thread_id":null,"intent":"ask"}
 ```
 
-Lines hold ids and the project's path only. The file (mode 0600) is appended to until it would exceed 64 KB,
+Lines hold ids, the project's path (normalised) and the thread and intent only. The file (mode 0600) is appended to until it would exceed 64 KB,
 then atomically replaced by a new file holding just the new line, which `tail -F` picks up. A system property
 `codejourney.feed.dir` moves the directory. (0.5 had one feed per project under `~/.code-journey/feed/`;
 it is gone.)
@@ -65,7 +79,7 @@ This repo is a Claude Code marketplace. The plugin in [`claude-plugin/`](claude-
 from session start to its end (a plugin monitor, interactive sessions only), whatever the working directory,
 and carries the [skill](claude-plugin/skills/code-journey/SKILL.md) that tells Claude how to answer. Start
 Claude Code anywhere: the questions of all projects arrive, and `get_questions(claim=true)` gives each to one
-session only. After updating, check that the plugin shows version 0.6.0 (the version is bumped with every change,
+session only. After updating, check that the plugin shows version 0.8.0 (the version is bumped with every change,
 or Claude Code keeps the cached copy):
 
 ```sh
@@ -74,8 +88,10 @@ claude plugin install code-journey@code-journey
 ```
 
 The monitor (`monitors/follow-feed.sh`) is a `tail -n0 -F` of the global file and waits for it if it is not
-there yet. Claude Code does not export a session id to monitors or MCP calls; the skill text gets it as
-`${CLAUDE_SESSION_ID}`, which the agent passes as `owner`.
+there yet. Claude Code documents `${CLAUDE_SESSION_ID}` for skill text only: a plugin monitor `command` resolves just
+`${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` and `${CLAUDE_PROJECT_DIR}`, and exports nothing. So the monitor
+makes up an id (or takes `$CODE_JOURNEY_OWNER`) and prints it as its first line; the agent subscribes and claims
+under that id, and the monitor reads `subscriptions/<id>.patterns` on every line, so a change applies at once.
 Other agents: copy the skill, and use the `watch` hint.
 
 ## History

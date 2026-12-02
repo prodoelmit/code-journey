@@ -69,7 +69,7 @@ class JourneyToolsetHistoryTest : BasePlatformTestCase() {
 
     fun testToolsAndTheirSchemas() {
         assertEquals(
-            setOf("show_journey", "list_journeys", "reopen_journey", "get_questions", "answer_question"),
+            setOf("show_journey", "list_journeys", "reopen_journey", "get_questions", "answer_question", "subscribe_questions"),
             tools.keys,
         )
         // The IDE adds `projectPath` to every tool.

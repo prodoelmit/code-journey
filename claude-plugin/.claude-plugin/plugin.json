@@ -1,6 +1,6 @@
 {
   "name": "code-journey",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Answers the questions asked in the Code Journey tool window of the IDE, for any project, from any working directory.",
   "author": {
     "name": "Prodo Elmit"

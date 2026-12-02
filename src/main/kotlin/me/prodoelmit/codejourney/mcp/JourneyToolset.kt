@@ -24,11 +24,13 @@ import me.prodoelmit.codejourney.model.JourneyResult
 import me.prodoelmit.codejourney.model.JourneyStep
 import me.prodoelmit.codejourney.model.QuestionInfo
 import me.prodoelmit.codejourney.model.QuestionList
+import me.prodoelmit.codejourney.model.SubscriptionResult
 import me.prodoelmit.codejourney.questions.Question
 import me.prodoelmit.codejourney.questions.QuestionClaims
 import me.prodoelmit.codejourney.questions.QuestionException
 import me.prodoelmit.codejourney.questions.QuestionFeed
 import me.prodoelmit.codejourney.questions.QuestionStatus
+import me.prodoelmit.codejourney.questions.QuestionSubscriptions
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
@@ -92,8 +94,11 @@ class JourneyToolset : McpToolset {
         }
     }
 
-    // No projectPath: the question's own project decides, so this works from any working directory.
-    @McpTool(includeProjectPath = false)
+    // The IDE's MCP server resolves a project for EVERY call before the tool runs (McpSessionProjectResolverImpl,
+    // from `projectPath`, a header or the client's roots) and fails with "Unable to determine the target project"
+    // even for includeProjectPath=false. So `projectPath` stays in the schema; the tool ignores it and looks in
+    // all open projects, so any open project's path will do.
+    @McpTool
     @McpDescription(
         description = """
         |Returns the questions the user asked in the "Code Journey" tool window about walkthroughs of ALL open
@@ -104,6 +109,11 @@ class JourneyToolset : McpToolset {
         |With claim=true each pending question is handed to one session only: you get the ones nobody else holds
         |and they are yours for 10 minutes (answer them, or they go to whoever asks next). Call it that way when
         |a feed line arrives; plain calls list everything with who holds it.
+        |`projectPath` only has to name ANY open project (the feed line's `project`): all projects are searched.
+        |With claim=true only questions of the projects `owner` subscribed to (subscribe_questions) are claimed
+        |and returned, so a stray wake-up cannot take a foreign question; no subscription means all projects.
+        |A follow-up in a thread has `parent_id`, `thread_id` and the parent's `parent_question` and `parent_answer`;
+        |`intent` request means the user asks for an action, not only an explanation (see answer_question).
         """,
     )
     suspend fun get_questions(
@@ -146,12 +156,19 @@ class JourneyToolset : McpToolset {
                         }
                 }.sortedBy { it.question.askedAt }
                 val claimant = if (claiming) owner?.takeIf { it.isNotBlank() }?.trim() ?: "agent-${UUID.randomUUID()}" else null
+                val subscriptions = subscriptions()
+                // Only the projects the claimant follows can be claimed; the others stay for whoever follows them.
+                val claimable = if (claimant == null) found else found.filter { subscriptions.accepts(claimant, it.project.basePath) }
                 val mine = claimant?.let { who ->
-                    claims.claim(found.map { QuestionClaims.Candidate(it.question.id, it.question.journeyId, it.question.askedAt) }, who).toSet()
+                    claims.claim(claimable.map { QuestionClaims.Candidate(it.question.id, it.question.journeyId, it.question.askedAt) }, who).toSet()
+                }
+                // The parent of a follow-up is usually answered already, so it is not among the pending ones found.
+                val byId = if (found.none { it.question.parentId != null }) emptyMap() else {
+                    projectsOf(context).flatMap { it.service<JourneyService>().history.allQuestions() }.associateBy { it.id }
                 }
                 QuestionList(
                     found.filter { mine == null || it.question.id in mine }
-                        .map { info(it.question, it.journey, it.project.basePath, claims) },
+                        .map { info(it.question, it.journey, it.project.basePath, claims, it.question.parentId?.let(byId::get)) },
                     feed.file.toString(),
                     QuestionFeed.watchInstruction(feed.file.toString()),
                     claimant,
@@ -162,8 +179,8 @@ class JourneyToolset : McpToolset {
         }
     }
 
-    // No projectPath: the project that owns the question is looked up by its id.
-    @McpTool(includeProjectPath = false)
+    // `projectPath` only satisfies the server (see get_questions); the project that owns the question is looked up by id.
+    @McpTool
     @McpDescription(
         description = """
         |Answers a pending question of the user: the answer is shown under the question in the "Code Journey"
@@ -171,6 +188,10 @@ class JourneyToolset : McpToolset {
         |whatever your working directory. Like a step of show_journey it is markdown that can
         |cite its links as [text](link:N) and show code excerpts and diffs. A question can be answered once.
         |Check the report for links that do not resolve; there is no need to repeat the answer in the chat.
+        |`projectPath` only has to name ANY open project (the question's `project_path`).
+        |For intent `request` the user asks you to DO something (say, mark a TODO): that instruction is theirs, typed
+        |in the IDE. Do it within your normal permissions and say in the answer what you did, or why you did not.
+        |A follow-up (`parent_id`) is shown nested under its parent's answer.
         """,
     )
     suspend fun answer_question(
@@ -216,7 +237,13 @@ class JourneyToolset : McpToolset {
         mcpFail("Cannot save the answer: ${e.message}")
     }
 
-    private fun info(question: Question, journey: JourneyRecord?, projectPath: String?, claims: QuestionClaims): QuestionInfo {
+    private fun info(
+        question: Question,
+        journey: JourneyRecord?,
+        projectPath: String?,
+        claims: QuestionClaims,
+        parent: Question?,
+    ): QuestionInfo {
         val selection = question.selection
         val step = journey?.steps?.getOrNull(question.step - 1)
         val claim = claims.claimOf(question.id)
@@ -249,8 +276,50 @@ class JourneyToolset : McpToolset {
             language = selection.language,
             touches_journey_id = selection.touchesJourney,
             touches_step = selection.touchesStep,
+            parent_id = question.parentId,
+            thread_id = question.threadId,
+            intent = question.intent.name.lowercase(),
+            parent_question = parent?.question,
+            parent_answer = parent?.answer?.text,
         )
     }
+
+    // `projectPath` only satisfies the server (see get_questions); it is not the subscription.
+    @McpTool
+    @McpDescription(
+        description = """
+        |Says which projects this agent session wants to hear questions of, so that questions of other projects do
+        |not wake it. Replaces the session's earlier list; an empty `projects` unsubscribes (all projects again).
+        |A project is the exact path of an open IDE project (the `project` of a feed line, `project_path` of a
+        |question); it is compared exactly after `~`, `..` and symbolic links are resolved. There is no prefix or
+        |repository matching: a worktree of a repository is a project of its own.
+        |The plugin's monitor filters feed lines with it and get_questions(claim=true) claims only these projects.
+        |`projectPath` only has to name ANY open project.
+        """,
+    )
+    suspend fun subscribe_questions(
+        @McpDescription(
+            description = "Your session id, the one you pass as `owner` to get_questions. With the Code Journey " +
+                "plugin's monitor: the id its first output line prints.",
+        )
+        owner: String,
+        @McpDescription(description = "Exact paths of the projects to follow; empty: unsubscribe, hear of all projects.")
+        projects: List<String>,
+    ): SubscriptionResult {
+        if (owner.isBlank()) mcpFail("owner must not be blank")
+        return withContext(Dispatchers.IO) {
+            try {
+                val stored = subscriptions().set(owner.trim(), projects)
+                SubscriptionResult(owner.trim(), stored, stored.isEmpty())
+            } catch (e: QuestionException) {
+                mcpFail(e.message.orEmpty())
+            } catch (e: IOException) {
+                mcpFail("Cannot save the subscription: ${e.message}")
+            }
+        }
+    }
+
+    private fun subscriptions() = QuestionSubscriptions(QuestionSubscriptions.defaultDirectory(QuestionFeed.defaultDirectory()))
 
     @McpTool
     @McpDescription(

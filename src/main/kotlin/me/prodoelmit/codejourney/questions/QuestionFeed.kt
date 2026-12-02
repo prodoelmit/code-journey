@@ -83,11 +83,12 @@ class QuestionFeed(directory: Path, private val maxBytes: Long = MAX_BYTES) {
                 "start the Monitor tool with timeout_ms 1800000, description \"Code Journey questions\" and the " +
                 "command `${followCommand(it)}`. The feed is shared by all projects: on each line call " +
                 "get_questions with claim=true (and owner=<your session id>), and once now for the questions " +
-                "pending already. When the monitor expires, start it again; do not run two."
+                "pending already. A session that works on certain projects only calls subscribe_questions first and " +
+                "is then woken by their questions only. When the monitor expires, start it again; do not run two."
         }
 
         fun line(question: Question, projectPath: String): String = buildJsonObject {
-            put("v", 2)
+            put("v", 3)
             put("question_id", question.id)
             put("project", projectPath)
             // An editor question belongs to no journey: journey_id and step are null.
@@ -95,6 +96,10 @@ class QuestionFeed(directory: Path, private val maxBytes: Long = MAX_BYTES) {
             put("journey_id", question.journeyId)
             put("step", question.step.takeIf { question.journeyId != null })
             put("asked_at", Instant.ofEpochMilli(question.askedAt).toString())
+            // A follow-up in a thread: the root and the question it follows; both null for a root question.
+            put("parent_id", question.parentId)
+            put("thread_id", question.threadId)
+            put("intent", question.intent.name.lowercase())
         }.toString()
     }
 }

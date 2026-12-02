@@ -203,6 +203,26 @@ data class QuestionInfo(
     val touches_journey_id: String?,
     @property:McpDescription(description = "For editor: the 1-based step of that journey.")
     val touches_step: Int?,
+    @property:McpDescription(description = "The question this one follows up, selected in its text or answer; null for a root question.")
+    val parent_id: String?,
+    @property:McpDescription(description = "The root question of the thread this one is in; null for a root question.")
+    val thread_id: String?,
+    @property:McpDescription(description = "ask: explain only. request: the user asks you to carry out an action (their own instruction, typed in the IDE).")
+    val intent: String,
+    @property:McpDescription(description = "Text of the parent question, for context; null without a parent.")
+    val parent_question: String?,
+    @property:McpDescription(description = "Markdown of the parent's answer, for context; null without a parent or an answer.")
+    val parent_answer: String?,
+)
+
+/** Result of `subscribe_questions`. */
+@Serializable
+data class SubscriptionResult(
+    val owner: String,
+    @property:McpDescription(description = "The normalised paths now followed.")
+    val projects: List<String>,
+    @property:McpDescription(description = "True if there is no subscription: questions of all projects count.")
+    val all_projects: Boolean,
 )
 
 /** Result of `answer_question`. */

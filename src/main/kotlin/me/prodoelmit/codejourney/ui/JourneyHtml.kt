@@ -145,10 +145,24 @@ object JourneyHtml {
         buildList {
             add(Block.Heading(2, "Questions"))
             questions.forEachIndexed { index, question ->
-                add(Block.Question(index, question, question.answer?.let { content(it, index) }.orEmpty()))
+                if (question.parent !in questions.indices) add(thread(index, questions, 0))
             }
         },
     )
+
+    /**
+     * The question [index] with its follow-ups, nested. The answers are units numbered from [first]:
+     * the answer of question n is unit `first + n`.
+     */
+    private fun thread(index: Int, questions: List<QuestionView>, first: Int): Block.Question {
+        val question = questions[index]
+        return Block.Question(
+            index,
+            question,
+            question.answer?.let { content(it, first + index) }.orEmpty(),
+            questions.indices.filter { questions[it].parent == index && it != index }.map { thread(it, questions, first) },
+        )
+    }
 
     private fun describe(problems: List<Problem>): String? =
         problems.takeIf { it.isNotEmpty() }?.joinToString("; ") { describe(it.status.wireName, it.message) }
@@ -178,14 +192,9 @@ object JourneyHtml {
             add(Block.Heading(3, stepHeading(stepIndex + 1, step.title), stepIndex))
             addAll(content(step, stepIndex))
             questions.forEachIndexed { index, question ->
-                if (question.step != stepIndex) return@forEachIndexed
-                add(
-                    Block.Question(
-                        index,
-                        question,
-                        question.answer?.let { content(it, steps.size + index) }.orEmpty(),
-                    ),
-                )
+                // A follow-up is shown nested under the question it follows, which is under the same step.
+                if (question.step != stepIndex || question.parent in questions.indices) return@forEachIndexed
+                add(thread(index, questions, steps.size))
             }
         }
     }
@@ -283,7 +292,12 @@ object JourneyHtml {
         fun href(kind: TargetKind) = href(Target(kind, 0, block.index))
         fun lines(text: String) = escape(text).replace("\n", "<br>")
         append("<div id=\"").append(PageSelection.questionId(block.index)).append("\">")
-        append("<p><b>Question</b> &middot; <i>").append(if (view.answered) "answered" else "pending").append("</i>")
+        val label = when {
+            view.request -> "Request"
+            view.parent != null -> "Follow-up"
+            else -> "Question"
+        }
+        append("<p><b>").append(label).append("</b> &middot; <i>").append(if (view.answered) "answered" else "pending").append("</i>")
         if (view.location != null) {
             append(" &middot; ")
             val status = view.locationStatus
@@ -319,6 +333,12 @@ object JourneyHtml {
             else -> append("<p><i>Answered by a journey that is not in the history any more.</i></p>")
         }
         append("</div>")
+        // Outside the question's own element, so that a selection in a reply is about the reply, not its parent.
+        if (block.replies.isNotEmpty()) {
+            append("<blockquote>")
+            block.replies.forEach { appendQuestion(it) }
+            append("</blockquote>")
+        }
     }
 
     fun escape(s: String): String = s

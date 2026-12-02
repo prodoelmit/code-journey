@@ -113,4 +113,53 @@ class QuestionStoreTest {
         assertEquals("{half", file.readText())
         assertEquals(listOf(fine.id), history.allQuestions().map { it.journeyId })
     }
+
+    @Test
+    fun aFollowUpKnowsItsParentThreadAndIntentAcrossARestart() {
+        val journey = history().add("J", steps, null)
+        val root = history().ask(journey.id, 1, selection, "why?")
+        history().answer(root.id, JourneyStep("a pre-existing issue, out of scope"))
+        val inAnswer = QuestionSelection(SelectionKind.ANSWER, "a pre-existing issue", inReplyTo = root.id)
+        val request = history().ask(journey.id, 1, inAnswer, "mark a TODO", root.id, QuestionIntent.REQUEST)
+        val deeper = history().ask(
+            journey.id, 1, QuestionSelection(SelectionKind.ANSWER, "TODO", inReplyTo = request.id), "which file?", request.id,
+        )
+
+        assertEquals(null, root.parentId)
+        assertEquals(null, root.threadId)
+        assertEquals(QuestionIntent.ASK, root.intent)
+        assertEquals(root.id, request.parentId)
+        assertEquals(root.id, request.threadId)
+        assertEquals(QuestionIntent.REQUEST, request.intent)
+        // A follow-up of a follow-up stays in the root's thread.
+        assertEquals(request.id, deeper.parentId)
+        assertEquals(root.id, deeper.threadId)
+        assertEquals(QuestionIntent.ASK, deeper.intent)
+
+        val reread = history().questions(journey.id)
+        assertEquals(listOf(root.id, request.id, deeper.id), reread.map { it.id })
+        assertEquals(QuestionIntent.REQUEST, reread[1].intent)
+        assertEquals(root.id, reread[2].threadId)
+        // The answer of the parent is what a follow-up is about.
+        assertEquals("a pre-existing issue, out of scope", history().question(request.parentId!!)!!.answer!!.text)
+    }
+
+    @Test
+    fun aFollowUpNeedsAnExistingParentOfTheSameJourneyOrTheEditor() {
+        val history = history()
+        val one = history.add("One", steps, null)
+        val two = history.add("Two", steps, null)
+        val root = history.ask(one.id, 1, selection, "why?")
+        val editor = history.askEditor(QuestionSelection(SelectionKind.EDITOR, "x"), "what?")
+
+        assertThrows(QuestionException::class.java) { history.ask(one.id, 1, selection, "?", "q-none") }
+        assertThrows(QuestionException::class.java) { history.ask(two.id, 1, selection, "?", root.id) }
+        assertThrows(QuestionException::class.java) { history.askEditor(selection, "?", root.id) }
+        assertThrows(QuestionException::class.java) { history.ask(one.id, 1, selection, "?", editor.id) }
+        val reply = history.askEditor(QuestionSelection(SelectionKind.EDITOR, "x"), "todo", editor.id, QuestionIntent.REQUEST)
+        assertEquals(editor.id, reply.threadId)
+        assertEquals(QuestionIntent.REQUEST, history().editorQuestions().last().intent)
+        // Nothing was saved by the failures.
+        assertEquals(listOf(root.id), history.questions(one.id).map { it.id })
+    }
 }

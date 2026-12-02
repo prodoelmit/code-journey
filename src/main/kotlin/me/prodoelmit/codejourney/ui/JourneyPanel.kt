@@ -29,6 +29,7 @@ import me.prodoelmit.codejourney.ShownStep
 import me.prodoelmit.codejourney.StepStyle
 import me.prodoelmit.codejourney.model.JourneyStep
 import me.prodoelmit.codejourney.questions.Question
+import me.prodoelmit.codejourney.questions.QuestionIntent
 import me.prodoelmit.codejourney.questions.QuestionPrompt
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import java.awt.BorderLayout
@@ -115,6 +116,7 @@ class JourneyPanel(private val project: Project, parent: Disposable) : JPanel(Bo
     }
 
     private fun questionViews(journey: Journey): List<QuestionView> = journey.questions.map { shown ->
+        val parent = shown.question.parentId?.let { id -> journey.questions.indexOfFirst { it.question.id == id } }
         val question = shown.question
         val selected = question.selection
         val location = selected.file?.let { file ->
@@ -130,6 +132,8 @@ class JourneyPanel(private val project: Project, parent: Disposable) : JPanel(Bo
             locationStatus = shown.target?.outcome?.status,
             answer = shown.answer?.let { view(it.step, it.links, it.blocks, it.style) },
             replyTitle = shown.replyTitle,
+            parent = parent?.takeIf { it >= 0 },
+            request = question.intent == QuestionIntent.REQUEST,
         )
     }
 
@@ -191,7 +195,7 @@ class JourneyPanel(private val project: Project, parent: Disposable) : JPanel(Bo
         // Taken now: the page may be rendered anew while the question is typed.
         val selection = selection() ?: return
         val end = pane.modelToView2D(pane.selectionEnd)?.bounds
-        val popup = AskPopup(project) { service.submit(selection, it) }.popup
+        val popup = AskPopup(project) { text, intent -> service.submit(selection, text, intent) }.popup
         if (end == null) popup.showInCenterOf(this)
         else popup.show(RelativePoint(pane, Point(end.x, end.y + end.height)))
     }

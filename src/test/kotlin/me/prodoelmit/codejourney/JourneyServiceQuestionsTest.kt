@@ -278,8 +278,9 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
     }
 
     fun testAskPopupIsBuilt() {
-        val popup = AskPopup(project) {}
+        val popup = AskPopup(project) { _, _ -> }
         assertTrue(popup.input.isEditable)
+        assertEquals(listOf("Ask", "Request"), (0 until popup.intent.itemCount).map { popup.intent.getItemAt(it) })
         Disposer.dispose(popup.popup)
     }
 

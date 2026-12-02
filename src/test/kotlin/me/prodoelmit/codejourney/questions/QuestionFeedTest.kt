@@ -30,7 +30,7 @@ class QuestionFeedTest {
     )
 
     private fun line(number: Int, project: String = "/some/project") =
-        """{"v":2,"question_id":"q-$number","project":"$project","kind":"journey","journey_id":"j-abc-123","step":2,"asked_at":"1970-01-01T00:00:00Z"}"""
+        """{"v":3,"question_id":"q-$number","project":"$project","kind":"journey","journey_id":"j-abc-123","step":2,"asked_at":"1970-01-01T00:00:00Z","parent_id":null,"thread_id":null,"intent":"ask"}"""
 
     private fun key(feed: QuestionFeed) =
         Files.readAttributes(feed.file, BasicFileAttributes::class.java).fileKey()
@@ -58,8 +58,21 @@ class QuestionFeedTest {
         )
 
         assertEquals(
-            """{"v":2,"question_id":"q-9","project":"/p","kind":"editor","journey_id":null,"step":null,"asked_at":"1970-01-01T00:00:00Z"}""",
+            """{"v":3,"question_id":"q-9","project":"/p","kind":"editor","journey_id":null,"step":null,"asked_at":"1970-01-01T00:00:00Z","parent_id":null,"thread_id":null,"intent":"ask"}""",
             QuestionFeed.line(asked, "/p"),
+        )
+    }
+
+    @Test
+    fun aFollowUpNamesItsParentAndThreadAndAGivenIntent() {
+        val followUp = Question(
+            "q-5", "j-abc-123", 2, QuestionSelection(SelectionKind.ANSWER, "x", inReplyTo = "q-1"), "mark a TODO", 0,
+            parentId = "q-3", threadId = "q-1", intent = QuestionIntent.REQUEST,
+        )
+
+        assertEquals(
+            """{"v":3,"question_id":"q-5","project":"/p","kind":"journey","journey_id":"j-abc-123","step":2,"asked_at":"1970-01-01T00:00:00Z","parent_id":"q-3","thread_id":"q-1","intent":"request"}""",
+            QuestionFeed.line(followUp, "/p"),
         )
     }
 
@@ -178,11 +191,13 @@ class QuestionFeedTest {
             Thread.sleep(SETTLE_MILLIS)
             assertTrue(process.isAlive)
             feed.append(question(1), "/some/project")
-            awaitCount(1)
+            // The first line says the monitor's owner id, for subscribe_questions.
+            awaitCount(2)
+            assertTrue(seen.first(), "Your owner id is mon-" in seen.first())
             // A project that never asked before.
             feed.append(question(2), "/Users/x/M/MuseScore")
-            awaitCount(2)
-            assertEquals(listOf(line(1), line(2, "/Users/x/M/MuseScore")), seen.toList())
+            awaitCount(3)
+            assertEquals(listOf(line(1), line(2, "/Users/x/M/MuseScore")), seen.drop(1))
         } finally {
             process.descendants().forEach { it.destroy() }
             process.destroy()

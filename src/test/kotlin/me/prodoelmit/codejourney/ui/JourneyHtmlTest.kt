@@ -92,4 +92,52 @@ class JourneyHtmlTest {
         assertNull(JourneyHtml.parseHref("https://example.com"))
         assertNull(JourneyHtml.parseHref("journey://link/1"))
     }
+
+    private fun asked(text: String, answer: String? = null, parent: Int? = null, request: Boolean = false) = QuestionView(
+        step = 0,
+        question = text,
+        selected = "sel",
+        answered = answer != null,
+        answer = answer?.let { StepView(null, it, emptyList()) },
+        parent = parent,
+        request = request,
+    )
+
+    @Test
+    fun followUpsAreShownNestedUnderTheAnswerTheyFollow() {
+        val questions = listOf(
+            asked("first?", "ANSWER-ONE"),
+            asked("other?", "ANSWER-OTHER"),
+            asked("mark a TODO", "DONE-TODO", parent = 0, request = true),
+            asked("which file?", null, parent = 2),
+        )
+
+        val blocks = JourneyHtml.blocks("T", listOf(StepView("S", "prose", emptyList())), questions)
+        val roots = blocks.filterIsInstance<Block.Question>()
+        // Only roots are blocks of the step; the thread hangs under its root, nested to any depth.
+        assertEquals(listOf(0, 1), roots.map { it.index })
+        assertEquals(listOf(2), roots[0].replies.map { it.index })
+        assertEquals(listOf(3), roots[0].replies.single().replies.map { it.index })
+        assertTrue(roots[1].replies.isEmpty())
+
+        val html = JourneyHtml.html(blocks)
+        val order = listOf("first?", "ANSWER-ONE", "mark a TODO", "DONE-TODO", "which file?", "other?").map { html.indexOf(it) }
+        assertTrue(order.toString(), order.all { it >= 0 } && order == order.sorted())
+        // The follow-up of the first question is in a blockquote that closes before the next root question.
+        val nested = html.substring(html.indexOf("<blockquote>", html.indexOf("ANSWER-ONE")), html.indexOf("other?"))
+        assertTrue(nested, "mark a TODO" in nested && "which file?" in nested)
+        assertTrue(nested, "<b>Request</b>" in nested && "<b>Follow-up</b>" in nested)
+        // Each question keeps its own element, so that a selection in a reply is about the reply.
+        assertEquals(4, Regex("""<div id="cj-question-\d">""").findAll(html).count())
+        assertTrue(html.indexOf("cj-question-2") > html.indexOf("ANSWER-ONE"))
+    }
+
+    @Test
+    fun theQuestionsTabNestsThreadsToo() {
+        val html = JourneyHtml.renderQuestions(listOf(asked("q", "A"), asked("again", "B", parent = 0)))
+
+        assertTrue(html, html.indexOf("<blockquote>", html.indexOf(">A<").coerceAtLeast(0)) > 0)
+        assertTrue(html.indexOf("again") > html.indexOf("A"))
+        assertEquals(1, Regex("<b>Follow-up</b>").findAll(html).count())
+    }
 }

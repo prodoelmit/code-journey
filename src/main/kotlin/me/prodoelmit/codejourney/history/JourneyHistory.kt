@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import me.prodoelmit.codejourney.model.JourneyStep
 import me.prodoelmit.codejourney.questions.Question
 import me.prodoelmit.codejourney.questions.QuestionException
+import me.prodoelmit.codejourney.questions.QuestionIntent
 import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import java.io.IOException
@@ -195,13 +196,24 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
 
     /** Saves a new question about step [step] (1-based) of the journey [journeyId]. */
     @Synchronized
-    fun ask(journeyId: String, step: Int, selection: QuestionSelection, text: String): Question {
+    fun ask(
+        journeyId: String,
+        step: Int,
+        selection: QuestionSelection,
+        text: String,
+        parentId: String? = null,
+        intent: QuestionIntent = QuestionIntent.ASK,
+    ): Question {
         val journey = get(journeyId) ?: throw QuestionException("This journey is not in the history any more")
         if (step !in 1..journey.steps.size) throw QuestionException("The journey has no step $step")
         val older = questions(journeyId)
+        val parent = parentId?.let { parentOf(it, journeyId) }
         val askedAt = clock()
         val id = "q-${askedAt.toString(36)}-${UUID.randomUUID().toString().take(6)}"
-        val question = Question(id, journeyId, step, selection, text, askedAt)
+        val question = Question(
+            id, journeyId, step, selection, text, askedAt,
+            parentId = parent?.id, threadId = parent?.let { it.threadId ?: it.id }, intent = intent,
+        )
         writeQuestions(journeyId, older + question)
         return question
     }
@@ -211,11 +223,20 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
      * Only the newest [EDITOR_LIMIT] are kept, answered ones going first.
      */
     @Synchronized
-    fun askEditor(selection: QuestionSelection, text: String): Question {
+    fun askEditor(
+        selection: QuestionSelection,
+        text: String,
+        parentId: String? = null,
+        intent: QuestionIntent = QuestionIntent.ASK,
+    ): Question {
         val older = editorQuestions()
+        val parent = parentId?.let { parentOf(it, null) }
         val askedAt = maxOf(clock(), (older.lastOrNull()?.askedAt ?: Long.MIN_VALUE) + 1)
         val id = "q-${askedAt.toString(36)}-${UUID.randomUUID().toString().take(6)}"
-        val question = Question(id, null, 0, selection, text, askedAt)
+        val question = Question(
+            id, null, 0, selection, text, askedAt,
+            parentId = parent?.id, threadId = parent?.let { it.threadId ?: it.id }, intent = intent,
+        )
         var kept = older + question
         while (kept.size > EDITOR_LIMIT) {
             val dropped = kept.firstOrNull { it.status == QuestionStatus.ANSWERED } ?: kept.first()
@@ -223,6 +244,13 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
         }
         writeEditor(kept)
         return question
+    }
+
+    /** The question [id] that a follow-up in [journeyId] (null: the editor) may be asked under. */
+    private fun parentOf(id: String, journeyId: String?): Question {
+        val parent = question(id) ?: throw QuestionException("No question with id $id to follow up")
+        if (parent.journeyId != journeyId) throw QuestionException("Question $id belongs to another journey, so it cannot be followed up here")
+        return parent
     }
 
     /** Puts [answer] under the pending question [id]. */

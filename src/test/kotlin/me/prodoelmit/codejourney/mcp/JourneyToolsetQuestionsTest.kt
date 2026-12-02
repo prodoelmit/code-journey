@@ -24,9 +24,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.prodoelmit.codejourney.JourneyService
 import me.prodoelmit.codejourney.questions.QuestionFeed
+import me.prodoelmit.codejourney.questions.QuestionIntent
+import me.prodoelmit.codejourney.questions.QuestionPrompt
+import me.prodoelmit.codejourney.questions.QuestionSubscriptions
 import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.SelectionKind
+import me.prodoelmit.codejourney.ui.JourneyHtml
 import me.prodoelmit.codejourney.ui.PageSelection
+import me.prodoelmit.codejourney.ui.QuestionView
+import me.prodoelmit.codejourney.ui.StepView
 import java.util.concurrent.Callable
 
 /** The question tools, called the way the IDE's MCP server calls them. */
@@ -88,14 +94,20 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
 
     fun testSchemas() {
         fun schema(name: String) = tools.getValue(name).descriptor.inputSchema
+        // The IDE resolves a project for EVERY call before the tool runs (McpSessionHandler's call handler ->
+        // McpSessionProjectResolverImpl.resolveSessionProject) and answers "Unable to determine the target project"
+        // without projectPath, a header or client roots, even for includeProjectPath=false. So every tool has to offer it;
+        // the two question tools ignore its value and look in all open projects.
         assertEquals(
-            setOf("journey_id", "status", "claim", "owner"),
+            setOf("journey_id", "status", "claim", "owner", "projectPath"),
             schema("get_questions").propertiesSchema.keys,
         )
+        // It needs projectPath like every tool: the IDE resolves a project first.
+        assertEquals(setOf("owner", "projects", "projectPath"), schema("subscribe_questions").propertiesSchema.keys)
+        assertEquals(setOf("owner", "projects"), schema("subscribe_questions").requiredProperties)
         assertTrue(schema("get_questions").requiredProperties.isEmpty())
-        // The question's own project decides, so that they work from any working directory.
         assertEquals(
-            setOf("id", "markdown", "links", "code", "diffs"),
+            setOf("id", "markdown", "links", "code", "diffs", "projectPath"),
             schema("answer_question").propertiesSchema.keys,
         )
         assertTrue("projectPath" in schema("show_journey").propertiesSchema.keys)
@@ -254,6 +266,127 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
         assertEquals(listOf(first.id, second.id), listed.map { it.text("id") })
         assertEquals(listOf("journey", "editor"), listed.map { it.text("kind") })
         assertEquals(listOf(journey, "null"), listed.map { it.text("journey_id") })
+    }
+
+    private fun JsonObject.array(key: String) = getValue(key).jsonArray.map { it.jsonPrimitive.content }
+
+    fun testClaimingHonoursTheSubscriptionOfTheOwner() {
+        val journey = show("Subscribed").text("journey_id")
+        val question = ask(journey, "Mine or yours?")
+        val other = java.nio.file.Files.createTempDirectory("foreign").toRealPath().toString()
+        try {
+            val own = QuestionSubscriptions.normalize(project.basePath!!)
+
+            val subscribed = call("subscribe_questions", """{"owner":"session-foreign","projects":["$other"]}""").json()
+            assertEquals(listOf(other), subscribed.array("projects"))
+            assertEquals("false", subscribed.text("all_projects"))
+            // A stray wake-up of a session that follows another project cannot take the question ...
+            assertTrue(call("get_questions", """{"claim":true,"owner":"session-foreign"}""").json().questions().isEmpty())
+            assertEquals("null", call("get_questions", "{}").json().questions().single().text("claimed_by"))
+            // ... which stays for the one that follows this project, and for one with no subscription.
+            call("subscribe_questions", """{"owner":"session-own","projects":["${project.basePath}/"]}""").json()
+            assertEquals(listOf(own), QuestionSubscriptions(subscriptionsDirectory()).projectsOf("session-own"))
+            assertEquals(question.id, call("get_questions", """{"claim":true,"owner":"session-own"}""").json().questions().single().text("id"))
+            // A subscription replaces; an empty list is all projects again.
+            call("subscribe_questions", """{"owner":"session-foreign","projects":[]}""").json()
+            assertEquals(question.id, call("get_questions", """{"claim":true,"owner":"session-own"}""").json().questions().single().text("id"))
+            assertTrue(call("get_questions", """{"claim":true,"owner":"session-foreign"}""").json().questions().isEmpty())
+            service.history.answer(question.id, me.prodoelmit.codejourney.model.JourneyStep("done"))
+            assertEquals(
+                "true",
+                call("subscribe_questions", """{"owner":"session-own","projects":[]}""").json().text("all_projects"),
+            )
+        } finally {
+            QuestionSubscriptions(subscriptionsDirectory()).run {
+                set("session-foreign", emptyList())
+                set("session-own", emptyList())
+            }
+            java.io.File(other).delete()
+        }
+        assertTrue("owner" in failure("subscribe_questions", """{"owner":"../x","projects":[]}"""))
+    }
+
+    private fun subscriptionsDirectory() =
+        QuestionSubscriptions.defaultDirectory(QuestionFeed.defaultDirectory())
+
+    fun testAThreadRoundTripsFromFollowUpToNestedAnswer() {
+        val journey = show("Threaded").text("journey_id")
+        val root = ask(journey, "Why?")
+        call("answer_question", """{"id":"${root.id}","markdown":"A pre-existing issue, out of scope."}""").json()
+        PlatformTestUtil.waitWithEventsDispatching(
+            "Not shown", { service.journey?.questions?.singleOrNull()?.answer != null }, 30,
+        )
+        service.feed.file.toFile().delete()
+
+        // The user selects text of the answer and asks for an action: the page puts it in reply to the question.
+        val selection = QuestionSelection(SelectionKind.ANSWER, "pre-existing issue", inReplyTo = root.id)
+        val followUp = await { service.ask(PageSelection(journey, 1, selection), "mark a TODO", QuestionIntent.REQUEST) }
+
+        // The feed line names the parent, the thread and the intent.
+        val line = Json.parseToJsonElement(service.feed.file.toFile().readLines().single()).jsonObject
+        assertEquals(
+            mapOf("question_id" to followUp.id, "parent_id" to root.id, "thread_id" to root.id, "intent" to "request"),
+            listOf("question_id", "parent_id", "thread_id", "intent").associateWith { line.text(it) },
+        )
+        // get_questions carries the parent and its answer, so that the agent has the context.
+        val info = call("get_questions", "{}").json().questions().single()
+        val expected = mapOf(
+            "id" to followUp.id, "parent_id" to root.id, "thread_id" to root.id, "intent" to "request",
+            "parent_question" to "Why?", "parent_answer" to "A pre-existing issue, out of scope.",
+            "in_reply_to" to root.id, "selection_kind" to "answer",
+        )
+        assertEquals(expected, expected.keys.associateWith { info.text(it) })
+        // A root question has none of it.
+        val rootInfo = call("get_questions", """{"status":"all"}""").json().questions().first { it.text("id") == root.id }
+        assertEquals("null", rootInfo.text("parent_id"))
+        assertEquals("ask", rootInfo.text("intent"))
+
+        call("answer_question", """{"id":"${followUp.id}","markdown":"Marked a TODO in a.cpp."}""").json()
+        PlatformTestUtil.waitWithEventsDispatching(
+            "Not shown", { service.journey?.questions?.size == 2 && service.journey?.questions?.all { it.answer != null } == true }, 30,
+        )
+
+        // Shown nested: the follow-up and its answer come after the parent's answer, in a blockquote.
+        val shown = service.journey!!.questions.map { it.question }
+        assertEquals(listOf(root.id, followUp.id), shown.map { it.id })
+        assertEquals(QuestionIntent.REQUEST, shown[1].intent)
+        val views = shown.mapIndexed { index, question ->
+            QuestionView(
+                step = 0, question = question.question, selected = question.selection.text, answered = true,
+                answer = StepView(null, question.answer!!.text, emptyList()),
+                parent = question.parentId?.let { id -> shown.indexOfFirst { it.id == id } }, request = question.intent == QuestionIntent.REQUEST,
+            ).also { assertEquals(index, shown.indexOf(question)) }
+        }
+        val html = JourneyHtml.render("T", listOf(StepView("S", "prose", emptyList())), views)
+        val parentAnswer = html.indexOf("A pre-existing issue")
+        val quote = html.indexOf("<blockquote>", parentAnswer)
+        assertTrue(html, parentAnswer in 0 until quote)
+        assertTrue(html, quote < html.indexOf("mark a TODO") && html.indexOf("mark a TODO") < html.indexOf("Marked a TODO"))
+        assertTrue(html, "<b>Request</b>" in html)
+        assertEquals(2, Regex("""<div id="cj-question-\d">""").findAll(html).count())
+        // A follow-up cannot name another journey's question.
+        val other = show("Other").text("journey_id")
+        val foreign = runCatching {
+            await { service.ask(PageSelection(other, 1, selection), "no") }
+        }
+        assertTrue(foreign.exceptionOrNull().toString(), "belongs to another journey" in foreign.exceptionOrNull().toString())
+    }
+
+    fun testARequestSurvivesInTheHistory() {
+        val journey = show("Requests").text("journey_id")
+        val request = await {
+            service.ask(PageSelection(journey, 1, QuestionSelection(SelectionKind.PROSE, "x")), "add a TODO", QuestionIntent.REQUEST)
+        }
+
+        val info = call("get_questions", "{}").json().questions().single()
+        assertEquals("request", info.text("intent"))
+        assertEquals(request.id, info.text("id"))
+        assertEquals(QuestionIntent.REQUEST, service.history.question(request.id)!!.intent)
+        assertTrue(QuestionPrompt.of(request, "Requests", null).contains("Request: add a TODO"))
+        val editor = await {
+            service.askEditor(QuestionSelection(SelectionKind.EDITOR, "int a;", "src/a.cpp", 1, 1), "mark it", null, QuestionIntent.REQUEST)
+        }
+        assertEquals("request", call("get_questions", "{}").json().questions().first { it.text("id") == editor.id }.text("intent"))
     }
 
     fun testBadArguments() {

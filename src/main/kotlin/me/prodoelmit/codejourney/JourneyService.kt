@@ -37,6 +37,8 @@ import me.prodoelmit.codejourney.model.LinkStatus
 import me.prodoelmit.codejourney.questions.Question
 import me.prodoelmit.codejourney.questions.QuestionException
 import me.prodoelmit.codejourney.questions.QuestionFeed
+import me.prodoelmit.codejourney.questions.QuestionIntent
+import me.prodoelmit.codejourney.questions.QuestionSubscriptions
 import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.model.StepReport
@@ -117,13 +119,19 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
     }
 
     /** Saves a question about the selected text and announces it in the [feed]. */
-    suspend fun ask(selection: PageSelection, text: String): Question {
+    suspend fun ask(
+        selection: PageSelection,
+        text: String,
+        intent: QuestionIntent = QuestionIntent.ASK,
+    ): Question {
+        // A selection inside an earlier question or its answer makes this a follow-up in that thread.
+        val parentId = selection.selection.inReplyTo
         val question = withContext(Dispatchers.IO) {
-            history.ask(selection.journeyId, selection.step, selection.selection, text)
+            history.ask(selection.journeyId, selection.step, selection.selection, text, parentId, intent)
         }
         question.journeyId?.let { refreshQuestions(it) }
         // Announced last: whoever hears of it finds it.
-        val failure = withContext(Dispatchers.IO) { failureOf { project.basePath?.let { feed.append(question, it) } } }
+        val failure = withContext(Dispatchers.IO) { failureOf { project.basePath?.let { feed.append(question, QuestionSubscriptions.normalize(it)) } } }
         failure?.let {
             withContext(Dispatchers.EDT) {
                 warn("The question is saved, but the agent cannot be told: $it. Use Copy as prompt.")
@@ -137,16 +145,22 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
      * @param selection `kind` editor, with project-relative `file`, lines, anchor and language
      * @param path of the file as the file system names it; with it the journey step the lines lie in is noted
      */
-    suspend fun askEditor(selection: QuestionSelection, text: String, path: String? = null): Question {
+    suspend fun askEditor(
+        selection: QuestionSelection,
+        text: String,
+        path: String? = null,
+        intent: QuestionIntent = QuestionIntent.ASK,
+        parentId: String? = null,
+    ): Question {
         val first = selection.startLine
         val last = selection.endLine ?: first
         val touched = if (path != null && first != null && last != null) touchedBy(path, first, last) else null
         val noted = if (touched == null) selection else {
             selection.copy(touchesJourney = touched.first, touchesStep = touched.second)
         }
-        val saved = withContext(Dispatchers.IO) { history.askEditor(noted, text) }
+        val saved = withContext(Dispatchers.IO) { history.askEditor(noted, text, parentId, intent) }
         refreshEditorQuestions()
-        val failure = withContext(Dispatchers.IO) { failureOf { project.basePath?.let { feed.append(saved, it) } } }
+        val failure = withContext(Dispatchers.IO) { failureOf { project.basePath?.let { feed.append(saved, QuestionSubscriptions.normalize(it)) } } }
         failure?.let {
             withContext(Dispatchers.EDT) {
                 warn("The question is saved, but the agent cannot be told: $it. Use Copy as prompt.")
@@ -156,9 +170,14 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
     }
 
     /** [askEditor] for the user interface: shows the Questions tab and says why a question could not be saved. */
-    fun submitEditor(selection: QuestionSelection, path: String?, text: String): Job = scope.launch {
+    fun submitEditor(
+        selection: QuestionSelection,
+        path: String?,
+        text: String,
+        intent: QuestionIntent = QuestionIntent.ASK,
+    ): Job = scope.launch {
         val problem = try {
-            askEditor(selection, text, path)
+            askEditor(selection, text, path, intent)
             null
         } catch (e: IOException) {
             LOG.warn("Cannot save the question", e)
@@ -207,9 +226,9 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
     }
 
     /** [ask] for the user interface: says why a question could not be saved. */
-    fun submit(selection: PageSelection, text: String): Job = scope.launch {
+    fun submit(selection: PageSelection, text: String, intent: QuestionIntent = QuestionIntent.ASK): Job = scope.launch {
         val problem = try {
-            ask(selection, text)
+            ask(selection, text, intent)
             null
         } catch (e: QuestionException) {
             e.message

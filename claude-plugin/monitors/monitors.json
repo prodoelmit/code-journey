@@ -2,7 +2,7 @@
   {
     "name": "code-journey-questions",
     "command": "sh \"${CLAUDE_PLUGIN_ROOT}/monitors/follow-feed.sh\"",
-    "description": "Code Journey questions (all projects)",
+    "description": "Code Journey questions (all projects, or those you subscribe to)",
     "when": "always"
   }
 ]

@@ -41,7 +41,13 @@ sealed interface Block {
     data class Parent(val href: String, val title: String) : Block
 
     /** @param index 0-based among the journey's questions, @param answer what shows the answer */
-    data class Question(val index: Int, val view: QuestionView, val answer: List<Block>) : Block
+    data class Question(
+        val index: Int,
+        val view: QuestionView,
+        val answer: List<Block>,
+        /** Follow-ups in its thread, shown nested under it. */
+        val replies: List<Question> = emptyList(),
+    ) : Block
 
     data class LinkList(val links: List<Item>, val diffs: List<DiffItem>) : Block {
         data class Item(val href: String, val link: LinkView)
@@ -102,6 +108,8 @@ data class StepView(
  * @param answer null if pending or answered by a journey
  * @param replyTitle title of the journey that answers the question
  * @param touches for an editor question, what journey step it lies in, as shown; null if it lies in none
+ * @param parent 0-based position among the shown questions of the question this one follows up; null for a root
+ * @param request whether the user asked for an action rather than an explanation
  */
 data class QuestionView(
     val step: Int,
@@ -113,4 +121,6 @@ data class QuestionView(
     val answer: StepView? = null,
     val replyTitle: String? = null,
     val touches: String? = null,
+    val parent: Int? = null,
+    val request: Boolean = false,
 )

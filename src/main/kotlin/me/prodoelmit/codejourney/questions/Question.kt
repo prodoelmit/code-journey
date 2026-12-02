@@ -54,12 +54,26 @@ enum class QuestionStatus {
 }
 
 /**
+ * What the user wants of the agent: an explanation only, or an action.
+ * A [REQUEST] typed in the IDE is the human's own instruction (say, "mark a TODO here"); the agent may carry it
+ * out within its normal permissions and says what it did in the answer.
+ */
+@Serializable
+enum class QuestionIntent {
+    @SerialName("ask") ASK,
+    @SerialName("request") REQUEST,
+}
+
+/**
  * A question the user asked about a step of a saved journey, or, with no [journeyId], about text in the editor.
  *
  * @param step 1-based; 0 without a journey
  * @param askedAt milliseconds since the epoch
  * @param answer the answer shown under the question; null if pending or answered by a journey
  * @param answerJourneyId the journey that answers the question
+ * @param parentId the question in whose answer (or text) this follow-up was selected; null for a root question
+ * @param threadId the root question of the thread; null for a root question
+ * @param intent ask (explain only) or request (an action the user asks for)
  */
 @Serializable
 data class Question(
@@ -73,6 +87,9 @@ data class Question(
     val answer: JourneyStep? = null,
     @SerialName("answered_at") val answeredAt: Long? = null,
     @SerialName("answer_journey_id") val answerJourneyId: String? = null,
+    @SerialName("parent_id") val parentId: String? = null,
+    @SerialName("thread_id") val threadId: String? = null,
+    val intent: QuestionIntent = QuestionIntent.ASK,
 )
 
 /** A question cannot be asked or answered as requested; the message says why. */
