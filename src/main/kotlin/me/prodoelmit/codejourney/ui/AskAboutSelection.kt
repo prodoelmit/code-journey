@@ -35,6 +35,12 @@ class AskAboutSelectionAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
+        val questions = e.getData(QuestionsPanel.KEY)
+        if (questions != null) {
+            e.presentation.isVisible = true
+            e.presentation.isEnabled = questions.selection() != null
+            return
+        }
         val panel = e.getData(JourneyPanel.KEY)
         if (panel != null) {
             e.presentation.isVisible = true
@@ -48,6 +54,11 @@ class AskAboutSelectionAction : DumbAwareAction() {
     }
 
     override fun actionPerformed(e: AnActionEvent) {
+        val questions = e.getData(QuestionsPanel.KEY)
+        if (questions != null) {
+            questions.askAboutSelection()
+            return
+        }
         val panel = e.getData(JourneyPanel.KEY)
         if (panel != null) {
             panel.askAboutSelection()
@@ -118,13 +129,15 @@ class CopySelectionAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
+        val questions = e.getData(QuestionsPanel.KEY)
         val panel = e.getData(JourneyPanel.KEY)
-        e.presentation.isVisible = panel != null
-        e.presentation.isEnabled = panel?.hasSelection() == true
+        e.presentation.isVisible = panel != null || questions != null
+        e.presentation.isEnabled = (questions?.hasSelection() ?: panel?.hasSelection()) == true
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-        e.getData(JourneyPanel.KEY)?.copySelection()
+        val questions = e.getData(QuestionsPanel.KEY)
+        if (questions != null) questions.copySelection() else e.getData(JourneyPanel.KEY)?.copySelection()
     }
 }
 

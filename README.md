@@ -79,7 +79,7 @@ This repo is a Claude Code marketplace. The plugin in [`claude-plugin/`](claude-
 from session start to its end (a plugin monitor, interactive sessions only), whatever the working directory,
 and carries the [skill](claude-plugin/skills/code-journey/SKILL.md) that tells Claude how to answer. Start
 Claude Code anywhere: the questions of all projects arrive, and `get_questions(claim=true)` gives each to one
-session only. After updating, check that the plugin shows version 0.8.0 (the version is bumped with every change,
+session only. After updating, check that the plugin shows version 0.8.1 (the version is bumped with every change,
 or Claude Code keeps the cached copy):
 
 ```sh

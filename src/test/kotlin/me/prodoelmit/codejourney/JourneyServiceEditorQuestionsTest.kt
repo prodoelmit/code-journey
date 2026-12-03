@@ -19,6 +19,7 @@ import me.prodoelmit.codejourney.model.JourneyCode
 import me.prodoelmit.codejourney.model.JourneyLink
 import me.prodoelmit.codejourney.model.JourneyStep
 import me.prodoelmit.codejourney.questions.Question
+import me.prodoelmit.codejourney.questions.QuestionIntent
 import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.questions.SelectionKind
@@ -182,5 +183,39 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         val menu = manager.getAction("EditorPopupMenu") as DefaultActionGroup
         val ids = menu.childActionsOrStubs.map { manager.getId(it) ?: (it as? com.intellij.openapi.actionSystem.ActionStubBase)?.id }
         assertTrue(ids.toString(), "CodeJourney.AskAboutSelection" in ids)
+    }
+
+    fun testSelectingInAnAnswerOfTheQuestionsTabAsksAFollowUpUnderIt() {
+        val question = ask("Why nine?")
+        await { service.answer(question.id, JourneyStep("It is a pre-existing issue, out of scope.")) }
+        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "pre-existing" in page() }, 30)
+
+        val text = "pre-existing issue"
+        val start = page().indexOf(text)
+        panel.pane.select(start, start + text.length)
+        val picked = panel.selection()!!
+        assertEquals(question.id, picked.inReplyTo)
+        assertEquals(SelectionKind.ANSWER, picked.kind)
+        assertEquals(text, picked.text)
+
+        val follow = await {
+            service.askEditor(picked, "Mark a TODO", null, QuestionIntent.REQUEST, picked.inReplyTo)
+        }
+        assertEquals(question.id, follow.parentId)
+        assertEquals(question.id, follow.threadId)
+        assertEquals(QuestionIntent.REQUEST, follow.intent)
+        assertEquals(follow, service.history.question(follow.id))
+        val line = service.feed.file.toFile().readLines().last()
+        assertTrue(line, "\"parent_id\":\"${question.id}\"" in line && "\"thread_id\":\"${question.id}\"" in line)
+        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "Mark a TODO" in page() }, 30)
+        panel.pane.select(0, 0)
+        assertNull(panel.selection())
+    }
+
+    fun testSelectionOutsideAnyQuestionAsksNothing() {
+        ask("Why nine?")
+        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "Why nine?" in page() }, 30)
+        panel.pane.select(0, 2)
+        assertNull(panel.selection())
     }
 }

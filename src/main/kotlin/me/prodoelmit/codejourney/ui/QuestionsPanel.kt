@@ -2,6 +2,13 @@ package me.prodoelmit.codejourney.ui
 
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.DataKey
+import com.intellij.openapi.actionSystem.DataSink
+import com.intellij.openapi.actionSystem.UiDataProvider
+import com.intellij.ui.PopupHandler
+import com.intellij.ui.awt.RelativePoint
+import me.prodoelmit.codejourney.questions.QuestionSelection
+import java.awt.Point
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
@@ -26,7 +33,7 @@ import javax.swing.event.HyperlinkEvent
  * The questions asked about code in the editor, newest first, with their state and answers. They belong to no
  * journey, so this page is the same whichever journey is shown.
  */
-class QuestionsPanel(private val project: Project, parent: Disposable) : JPanel(BorderLayout()) {
+class QuestionsPanel(private val project: Project, parent: Disposable) : JPanel(BorderLayout()), UiDataProvider {
     private val service = project.service<JourneyService>()
     internal val pane = JourneyPane.create {
         imageResolverFactory { JourneyImages(service::editorImage) }
@@ -53,8 +60,33 @@ class QuestionsPanel(private val project: Project, parent: Disposable) : JPanel(
                 else -> pane.toolTipText = null
             }
         }
+        PopupHandler.installPopupMenu(pane, "CodeJourney.PageMenu", "CodeJourneyQuestions")
         service.addListener(parent) { render() }
         render()
+    }
+
+    /** What a follow-up to the selected text would be about; null if none can be asked. */
+    fun selection(): QuestionSelection? =
+        PageSelection.ofQuestions(shown.map { it.question }, pane.document, pane.selectionStart, pane.selectionEnd)
+
+    fun hasSelection(): Boolean = pane.selectionEnd > pane.selectionStart
+
+    fun copySelection() = pane.copy()
+
+    fun askAboutSelection() {
+        // Taken now: the page may be rendered anew while the question is typed.
+        val selection = selection() ?: return
+        val end = pane.modelToView2D(pane.selectionEnd)?.bounds
+        val popup = AskPopup(project) { text, intent -> service.submitEditor(selection, null, text, intent, selection.inReplyTo) }.popup
+        if (end == null) popup.showInCenterOf(this) else popup.show(RelativePoint(pane, Point(end.x, end.y + end.height)))
+    }
+
+    override fun uiDataSnapshot(sink: DataSink) {
+        sink[KEY] = this
+    }
+
+    companion object {
+        val KEY: DataKey<QuestionsPanel> = DataKey.create("CodeJourney.QuestionsPanel")
     }
 
     private fun views() = shown.map { question ->

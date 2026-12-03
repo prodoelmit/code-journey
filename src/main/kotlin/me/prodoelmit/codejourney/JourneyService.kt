@@ -175,9 +175,10 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         path: String?,
         text: String,
         intent: QuestionIntent = QuestionIntent.ASK,
+        parentId: String? = null,
     ): Job = scope.launch {
         val problem = try {
-            askEditor(selection, text, path, intent)
+            askEditor(selection, text, path, intent, parentId)
             null
         } catch (e: IOException) {
             LOG.warn("Cannot save the question", e)

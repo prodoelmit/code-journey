@@ -1,6 +1,7 @@
 package me.prodoelmit.codejourney.ui
 
 import me.prodoelmit.codejourney.Journey
+import me.prodoelmit.codejourney.questions.Question
 import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.SelectionKind
 import javax.swing.text.Document
@@ -29,12 +30,7 @@ data class PageSelection(val journeyId: String, val step: Int, val selection: Qu
          */
         fun of(journey: Journey, document: Document, start: Int, end: Int): PageSelection? {
             val journeyId = journey.id ?: return null
-            if (end <= start || document.getText(start, end - start).isBlank()) return null
-            var from = start
-            var to = end
-            // Line breaks at the edges belong to the neighbouring elements.
-            while (document.getText(from, 1).isBlank()) from++
-            while (document.getText(to - 1, 1).isBlank()) to--
+            val (from, to) = trimmed(document, start, end) ?: return null
             val first = path(document, from)
             val last = path(document, to - 1)
 
@@ -63,6 +59,33 @@ data class PageSelection(val journeyId: String, val step: Int, val selection: Qu
                 }
             } ?: whole
             return PageSelection(journeyId, step + 1, selection)
+        }
+
+        /**
+         * What the selection `[start, end)` of [document], the page of the Questions tab, is about: text of the
+         * question or answer [questions] shows there, so a follow-up to it; null if it holds no text or lies in none.
+         */
+        fun ofQuestions(questions: List<Question>, document: Document, start: Int, end: Int): QuestionSelection? {
+            val (from, to) = trimmed(document, start, end) ?: return null
+            val first = path(document, from)
+            val asked = first.keys.firstNotNullOfOrNull { id ->
+                id.removePrefix("cj-question-").takeIf { it != id }?.toIntOrNull()
+            }?.let { questions.getOrNull(it) } ?: return null
+            return QuestionSelection(
+                kind = SelectionKind.ANSWER,
+                text = cut(document.getText(from, to - from)),
+                inReplyTo = asked.id,
+            )
+        }
+
+        /** [start, end) without the blank edges, which belong to the neighbouring elements; null if nothing is left. */
+        private fun trimmed(document: Document, start: Int, end: Int): Pair<Int, Int>? {
+            if (end <= start || document.getText(start, end - start).isBlank()) return null
+            var from = start
+            var to = end
+            while (document.getText(from, 1).isBlank()) from++
+            while (document.getText(to - 1, 1).isBlank()) to--
+            return from to to
         }
 
         /** The elements with an id that hold [offset], by id, outermost first. */
