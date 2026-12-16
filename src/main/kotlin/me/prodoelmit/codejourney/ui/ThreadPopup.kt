@@ -14,6 +14,7 @@ import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
+import com.intellij.ui.ComponentUtil
 import com.intellij.ui.InplaceButton
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
@@ -25,11 +26,18 @@ import me.prodoelmit.codejourney.ShownQuestion
 import me.prodoelmit.codejourney.questions.Question
 import me.prodoelmit.codejourney.questions.QuestionIntent
 import me.prodoelmit.codejourney.questions.QuestionThread
+import java.awt.AWTEvent
 import java.awt.BorderLayout
+import java.awt.Rectangle
+import java.awt.Toolkit
+import java.awt.event.AWTEventListener
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
 import javax.swing.JPanel
 import javax.swing.KeyStroke
+import javax.swing.MenuSelectionManager
+import javax.swing.SwingUtilities
 
 /** A thread not started yet: the place it is about and how its first message is saved. */
 internal class NewThread(val place: String, val quote: String, val ask: suspend (String, QuestionIntent) -> Question)
@@ -59,7 +67,7 @@ internal class ThreadPopups {
 /**
  * A thread at the place it is about, with the input for the next message: the choice of what it is, "Ask"
  * (explain only) or "Request" (an action the agent is asked to carry out, such as marking a TODO). Enter sends,
- * Shift+Enter breaks the line, Escape closes.
+ * Shift+Enter breaks the line, Escape or a click outside closes; unsent text is kept.
  *
  * @param anchor id of a message of the thread; null until [start] has been sent
  */
@@ -151,7 +159,7 @@ internal class ThreadPopup private constructor(
             .setResizable(true)
             .setDimensionServiceKey(project, "CodeJourney.Thread", false)
             .setCancelButton(IconButton("Close", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered))
-            // A click elsewhere, say to look something up, must not lose the typed text.
+            // Done by [closeOnOutsidePress] instead.
             .setCancelOnClickOutside(false)
             .setCancelOnOtherWindowOpen(false)
             .setCancelOnWindowDeactivation(false)
@@ -168,7 +176,30 @@ internal class ThreadPopup private constructor(
         ActionManager.getInstance().getAction("CodeJourney.AskAboutSelection")
             ?.let { it.registerCustomShortcutSet(it.shortcutSet, content, disposable) }
         service.addListener(disposable) { refresh() }
+        closeOnOutsidePress()
         refresh()
+    }
+
+    /**
+     * Not the platform's cancel on click outside: it also swallows the release and the click that follow, so a
+     * click on another marker would only close this popup and not open that thread.
+     */
+    private fun closeOnOutsidePress() {
+        val listener = AWTEventListener { event ->
+            if (event !is MouseEvent || !content.isShowing) return@AWTEventListener
+            val popupWindow = SwingUtilities.getWindowAncestor(content) ?: return@AWTEventListener
+            val outside = isOutsidePress(
+                event.id,
+                ComponentUtil.getWindow(event.component),
+                popupWindow,
+                event.locationOnScreen,
+                Rectangle(popup.content.locationOnScreen, popup.content.size),
+                MenuSelectionManager.defaultManager().selectedPath.isNotEmpty(),
+            )
+            if (outside && popup.canClose()) popup.cancel()
+        }
+        Toolkit.getDefaultToolkit().addAWTEventListener(listener, AWTEvent.MOUSE_EVENT_MASK)
+        Disposer.register(disposable) { Toolkit.getDefaultToolkit().removeAWTEventListener(listener) }
     }
 
     fun close() {
