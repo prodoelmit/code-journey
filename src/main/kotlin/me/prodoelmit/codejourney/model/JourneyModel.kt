@@ -219,6 +219,31 @@ data class QuestionInfo(
     val place: ThreadPlace?,
     @property:McpDescription(description = "Every message of the thread, oldest first, this one included. null for a thread of one message.")
     val thread: List<ThreadMessage>?,
+    @property:McpDescription(
+        description = "Set only when the user clicked Approve under your proposal: apply exactly these diffs. " +
+            "null for anything they typed.",
+    )
+    val approves: ApprovedProposal?,
+)
+
+/** The proposal the user approved, as it was shown to them. */
+@Serializable
+data class ApprovedProposal(
+    @property:McpDescription(description = "The question whose answer proposed the diffs.")
+    val question_id: String,
+    @property:McpDescription(description = "Every diff of that answer, in order.")
+    val diffs: List<ApprovedDiff>,
+)
+
+@Serializable
+data class ApprovedDiff(
+    @property:McpDescription(description = "Relative to `root`, else to `project_path`, unless absolute.")
+    val file: String,
+    val label: String?,
+    @property:McpDescription(description = "Text to replace; \"\" means a new file.")
+    val before_text: String,
+    @property:McpDescription(description = "Text to put in its place.")
+    val after_text: String,
 )
 
 /** The selection the first message of a thread was asked about; the fields are those of [QuestionInfo]. */
@@ -247,6 +272,10 @@ data class ThreadMessage(
     val question: String,
     val answer: String?,
     val answer_journey_id: String?,
+    @property:McpDescription(description = "Whether the diffs of the answer are a proposal the user can approve.")
+    val proposal: Boolean,
+    @property:McpDescription(description = "The question whose proposal this message approves, if it is an approval.")
+    val approves: String?,
 )
 
 /** Result of `subscribe_questions`. */

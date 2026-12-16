@@ -3,6 +3,7 @@ package me.prodoelmit.codejourney.ui
 import me.prodoelmit.codejourney.model.BlockStatus
 import me.prodoelmit.codejourney.model.LinkStatus
 import me.prodoelmit.codejourney.model.Problem
+import me.prodoelmit.codejourney.questions.ProposalState
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.html.HtmlGenerator
 import org.intellij.markdown.parser.MarkdownParser
@@ -37,6 +38,12 @@ enum class TargetKind(val segment: String) {
 
     /** The journey a thread is in; the index counts messages. */
     JOURNEY("journey"),
+
+    /**
+     * Approves the proposal of a message; the index counts messages. The step is the nonce of the view that
+     * rendered the link, so that an href written in an answer's markdown approves nothing.
+     */
+    APPROVE("approve"),
 }
 
 /**
@@ -149,7 +156,7 @@ object JourneyHtml {
             TargetKind.DIFF -> step.diffs.getOrNull(target.index)?.problems?.let(::describe)
             TargetKind.IMAGE -> step.images.getOrNull(target.index)?.problem?.let { describe(listOf(it)) }
             TargetKind.QUESTION, TargetKind.PROMPT, TargetKind.REPLY, TargetKind.PARENT, TargetKind.TOUCHED,
-            TargetKind.THREAD, TargetKind.RESPOND, TargetKind.JOURNEY,
+            TargetKind.THREAD, TargetKind.RESPOND, TargetKind.JOURNEY, TargetKind.APPROVE,
             -> null
         }
     }
@@ -157,15 +164,18 @@ object JourneyHtml {
     /**
      * The page of a thread popup or of the Questions tab. The messages are numbered through all [threads], and
      * the answer of message n is unit n.
+     *
+     * @param nonce goes into the Approve links, to tell them from links of the answers
      */
-    fun renderThreads(threads: List<ThreadModel>): String = html(threadBlocks(threads))
+    fun renderThreads(threads: List<ThreadModel>, nonce: Int = 0): String = html(threadBlocks(threads, nonce))
 
-    fun threadBlocks(threads: List<ThreadModel>): List<Block> = buildList {
+    fun threadBlocks(threads: List<ThreadModel>, nonce: Int = 0): List<Block> = buildList {
         var index = 0
         for (thread in threads) {
             if (thread.heading != null) add(Block.ThreadTitle(index, thread.heading))
             for (view in thread.messages) {
-                add(Block.Message(index, view, view.answer?.let { content(it, index) }.orEmpty()))
+                val answer = view.answer?.let { content(it, index) }.orEmpty()
+                add(Block.Message(index, view, answer, href(Target(TargetKind.APPROVE, nonce, index))))
                 index++
             }
             if (thread.messages.isNotEmpty()) add(Block.Reply(index - 1))
@@ -341,7 +351,8 @@ object JourneyHtml {
         fun lines(text: String) = escape(text).replace("\n", "<br>")
         append("<div id=\"").append(PageSelection.questionId(block.index)).append("\">")
         append("<p><b>You</b>")
-        if (view.request) append(" &middot; <b>Request</b>")
+        if (view.approval) append(" &middot; <b>Approved</b>")
+        else if (view.request) append(" &middot; <b>Request</b>")
         append(" &middot; <i>").append(if (view.answered) "answered" else "pending").append("</i>")
         if (view.re != null) append(" &middot; re: <i>").append(escape(view.re)).append("</i>")
         append(" &middot; <a href=\"").append(href(TargetKind.PROMPT)).append("\">Copy as prompt</a></p>")
@@ -351,7 +362,7 @@ object JourneyHtml {
             if (quote != view.selected) append("&hellip;")
             append("</i></blockquote>")
         }
-        append("<p>").append(lines(view.question)).append("</p>")
+        if (!view.approval) append("<p>").append(lines(view.question)).append("</p>")
         when {
             !view.answered -> append(
                 "<p><i>Waiting for the agent. If it does not react, tell it &quot;check questions&quot;.</i></p>",
@@ -360,6 +371,7 @@ object JourneyHtml {
             view.answer != null -> {
                 append("<p><b>Agent</b></p>")
                 block.answer.forEach { appendBlock(it) }
+                view.proposal?.let { appendProposal(it, block.approveHref) }
             }
 
             view.replyTitle != null -> {
@@ -370,6 +382,20 @@ object JourneyHtml {
             else -> append("<p><i>Answered by a journey that is not in the history any more.</i></p>")
         }
         append("</div>")
+    }
+
+    private fun StringBuilder.appendProposal(proposal: ProposalView, href: String) {
+        when (proposal.state) {
+            ProposalState.OPEN -> {
+                // A table cell, for a border: the HTML view draws none around a link.
+                append("<table><tr><td class=\"approve\"><b><a href=\"").append(href)
+                append("\">Approve</a></b></td></tr></table><p>Apply the diffs above: ")
+                append(escape(proposal.files.joinToString(", "))).append(". To ask for changes, reply.</p>")
+            }
+
+            ProposalState.APPROVED -> append("<p><b>Approved</b></p>")
+            ProposalState.REPLACED -> append("<p><i>Replaced by a newer proposal</i></p>")
+        }
     }
 
     fun escape(s: String): String = s

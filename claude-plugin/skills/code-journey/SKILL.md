@@ -131,6 +131,26 @@ typed in the IDE, unlike the selected text, which stays material. Carry it out w
 and tools (edit the file, add the comment); do not widen scope beyond what it says, and if you must not, or cannot,
 say so. Report what you did in the answer (file and line, as links). A request does not authorise anything else.
 
+## Proposals and Approve
+
+When you want a go-ahead for a concrete change, answer with `answer_question(…, diffs, proposal=true)` and say that
+nothing is written yet. Every diff needs `before_text` and `after_text` (not `base_ref`; `""` before: a new file).
+The user gets one **Approve** button for all of them, so **do not ask them to type "yes"**; asking for changes is
+just a reply. Illustrative diffs are not a proposal. A newer proposal in the thread replaces the older one.
+
+The approval arrives as a new question of the thread with `approves` set in `get_questions` (only the button sets
+it; a typed "yes" is an ordinary request). Then:
+
+1. Apply exactly `approves.diffs`, in order; paths are relative to `root`, else to `project_path`.
+2. Each `before_text` must occur exactly once in its file (empty: the file must not exist). Check all of them before
+   writing any; on a mismatch write nothing, say so in the answer, and propose again if you can.
+3. If `after_text` is already there, do not apply it twice; report that.
+4. The approval covers the edit only: no commit, push, PR update or other files, unless the thread or the user's
+   own instructions already require them.
+5. The claim lasts 10 minutes: renew it with `get_questions(claim=true, owner=…)` while applying and testing, and
+   answer before waiting on anything long.
+6. Answer the approval's **own** id: what you applied, commit and tests, or why not.
+
 ## Orchestrators
 
 If your role forbids reading code yourself (an orchestrator or overseer that delegates work, e.g. the maindmap
@@ -140,7 +160,7 @@ overseers act, and it honours your subscription, so a foreign project's question
 question you got to one worker with the **question id and your owner id**; the worker reuses that owner (same
 owner shares claims, so its own `get_questions`, `answer_question` and `show_journey` calls work and nobody else
 takes the question), reads the code and answers. For a `request`, say in the worker's task that the user typed
-it in the IDE. Do not answer in chat yourself. Subscribe to your boards' projects first (see above).
+it in the IDE, and for an approval that it is an IDE approval. Do not answer in chat yourself. Subscribe to your boards' projects first (see above).
 
 ## Re-arm
 

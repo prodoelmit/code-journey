@@ -20,6 +20,11 @@ names each thread; a click on either reopens the popup. Type to reply; to quote,
 *Reply with Quote* (same menu and shortcut). A reply is a follow-up with `parent_id` and `thread_id` (the thread's
 first question). *Copy as prompt* puts a message and its thread on the clipboard for an agent that is not listening.
 
+**Proposals.** An agent that wants a go-ahead for a change answers with `proposal=true`: all diffs of the answer are
+shown inline with one **Approve** button under them, in the popup and on the *Questions* tab. Asking for changes is a
+reply. A click adds an approval message to the thread, which the agent gets like any other with `approves` set; the
+IDE writes no files. A newer proposal in the same thread replaces the older one.
+
 The same action is in the **code editor's** context menu, with the same shortcut: it asks about the selected
 text, else the caret line. Such a question belongs to no journey; its thread opens in the same popup and an icon
 in the gutter reopens it.
@@ -38,7 +43,8 @@ ones first). Exported files do not contain them.
   question, asked_at, journey_id, journey_title, root, step, step_title, step_text, selection_kind,
   selected_text, file, start_line, end_line, anchor, language, diff, side, in_reply_to, touches_journey_id,
   touches_step, answer, answer_journey_id, parent_id, thread_id, intent, parent_question, parent_answer, quote,
-  place, thread`; what does not apply is null. `quote` is what a reply quotes, `place` the selection the thread is
+  place, thread, approves`; what does not apply is null. `approves` is `{question_id, diffs}` when the message is a
+  click on Approve. `quote` is what a reply quotes, `place` the selection the thread is
   about, `thread` all its messages. `kind` is `journey` or `editor`; an
   editor question has `journey_id`, `journey_title` and `step` null and `file` relative to `project_path`. The
   agent passes `project_path` as `projectPath` to the IDE's other tools when reading code. The IDE's MCP server
@@ -57,7 +63,7 @@ ones first). Exported files do not contain them.
   lines, and `get_questions(claim=true, owner)` claims only these projects. No file means every project.
 - `show_journey(…, owner?)`: questions about that journey are offered to `owner` for 20 seconds before any
   other session can claim them.
-- `answer_question(id, markdown, links?, code?, diffs?)` shows the answer, written like a step, under the
+- `answer_question(id, markdown, links?, code?, diffs?, proposal?)` shows the answer, written like a step, under the
   question → `{question_id, journey_id, step, report}`. A question is answered once.
 - `show_journey(…, reply_to=id)` answers with a whole new journey; each of the two links to the other.
 
@@ -84,7 +90,7 @@ This repo is a Claude Code marketplace. The plugin in [`claude-plugin/`](claude-
 from session start to its end (a plugin monitor, interactive sessions only), whatever the working directory,
 and carries the [skill](claude-plugin/skills/code-journey/SKILL.md) that tells Claude how to answer. Start
 Claude Code anywhere: the questions of all projects arrive, and `get_questions(claim=true)` gives each to one
-session only. After updating, check that the plugin shows version 0.8.1 (the version is bumped with every change,
+session only. After updating, check that the plugin shows version 0.10.0 (the version is bumped with every change,
 or Claude Code keeps the cached copy):
 
 ```sh

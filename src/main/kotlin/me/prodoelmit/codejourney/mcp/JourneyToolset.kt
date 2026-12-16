@@ -14,6 +14,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import me.prodoelmit.codejourney.JourneyService
 import me.prodoelmit.codejourney.history.JourneyRecord
+import me.prodoelmit.codejourney.model.ApprovedDiff
+import me.prodoelmit.codejourney.model.ApprovedProposal
 import me.prodoelmit.codejourney.model.AnswerResult
 import me.prodoelmit.codejourney.model.JourneyCode
 import me.prodoelmit.codejourney.model.JourneyDiff
@@ -120,6 +122,10 @@ class JourneyToolset : McpToolset {
         |`parent_question` and `parent_answer`, the `quote` it quotes (null without one), the `place` the thread is
         |about and the whole `thread` so far: answer it in that context.
         |`intent` request means the user asks for an action, not only an explanation (see answer_question).
+        |`approves` means the user clicked Approve under your proposal: apply exactly `approves.diffs`, in order,
+        |and nothing else. Each before_text must occur exactly once in its file (empty: the file must not exist);
+        |check all before writing any, and on a mismatch write nothing and say so in your answer. If after_text is
+        |there already, do not apply it twice. Commit or push only if the thread or the user's instructions ask.
         """,
     )
     suspend fun get_questions(
@@ -198,6 +204,10 @@ class JourneyToolset : McpToolset {
         |For intent `request` the user asks you to DO something (say, mark a TODO): that instruction is theirs, typed
         |in the IDE. Do it within your normal permissions and say in the answer what you did, or why you did not.
         |A reply (`parent_id`) is shown in the same thread, after the earlier messages.
+        |To ask for a go-ahead for a concrete change, pass proposal=true with its diffs and say that nothing is
+        |written yet: the user gets an Approve button, so do not ask them to type "yes". Asking for changes is a
+        |reply. An approval arrives as a new question of the thread with `approves` set; see get_questions.
+        |Illustrative diffs are not a proposal.
         """,
     )
     suspend fun answer_question(
@@ -211,13 +221,18 @@ class JourneyToolset : McpToolset {
         code: List<JourneyCode>? = null,
         @McpDescription(description = "Diffs of the answer, cited as diff:N. Default: empty.")
         diffs: List<JourneyDiff>? = null,
+        @McpDescription(
+            description = "true: the diffs are a change you offer to make, shown with an Approve button. Every " +
+                "diff then needs before_text and after_text (\"\" before_text: a new file), not base_ref. Default: false.",
+        )
+        proposal: Boolean? = null,
     ): AnswerResult {
         if (markdown.isBlank()) mcpFail("markdown must not be blank")
         val context = currentCoroutineContext().projectOrNull
         return questions {
             val answer = JourneyStep(markdown, links = links, code = code, diffs = diffs)
             val service = owning(id, context) ?: mcpFail("No question with id $id; see get_questions")
-            val (question, report) = service.answer(id, answer)
+            val (question, report) = service.answer(id, answer, proposal == true)
             QuestionClaims.shared.release(id)
             val journey = question.journeyId
             AnswerResult(question.id, journey, question.step.takeIf { journey != null }, report)
@@ -308,9 +323,21 @@ class JourneyToolset : McpToolset {
                     question = it.question,
                     answer = it.answer?.text,
                     answer_journey_id = it.answerJourneyId,
+                    proposal = it.proposal,
+                    approves = it.approves,
                 )
             },
+            approves = approvedBy(question, thread),
         )
+    }
+
+    private fun approvedBy(question: Question, thread: QuestionThread?): ApprovedProposal? {
+        val id = question.approves ?: return null
+        val answer = thread?.messages?.firstOrNull { it.id == id && it.proposal }?.answer ?: return null
+        val diffs = answer.diffs.orEmpty().mapNotNull {
+            ApprovedDiff(it.file, it.label, it.before_text ?: return@mapNotNull null, it.after_text ?: return@mapNotNull null)
+        }
+        return ApprovedProposal(id, diffs)
     }
 
     /** The text a reply quotes; null for the first message of a thread, whose selection is its place. */

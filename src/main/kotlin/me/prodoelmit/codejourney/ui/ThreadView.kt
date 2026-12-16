@@ -24,6 +24,7 @@ import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.questions.QuestionThread
 import me.prodoelmit.codejourney.questions.effectiveParent
+import me.prodoelmit.codejourney.questions.proposalState
 import java.awt.BorderLayout
 import java.awt.Point
 import java.awt.datatransfer.StringSelection
@@ -31,6 +32,7 @@ import java.awt.event.MouseEvent
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import javax.swing.event.HyperlinkEvent
+import kotlin.random.Random
 
 /** The messages of each thread of [questions], oldest first; the threads in the order they were started. */
 internal fun shownThreads(questions: List<ShownQuestion>): List<List<ShownQuestion>> {
@@ -55,6 +57,7 @@ internal fun placeOf(head: ShownQuestion): String {
 private const val RE_WIDTH = 60
 
 internal fun messageViews(thread: List<ShownQuestion>): List<QuestionView> = thread.mapIndexed { index, shown ->
+    val messages = thread.map { it.question }
     val question = shown.question
     val parent = question.effectiveParent
     val re = if (parent == null || parent == thread.getOrNull(index - 1)?.question?.id) null
@@ -69,6 +72,10 @@ internal fun messageViews(thread: List<ShownQuestion>): List<QuestionView> = thr
         replyTitle = shown.replyTitle,
         re = re,
         request = question.intent == QuestionIntent.REQUEST,
+        proposal = question.answer?.takeIf { question.proposal }?.let { answer ->
+            ProposalView(proposalState(question, messages), answer.diffs.orEmpty().map { it.file }.distinct())
+        },
+        approval = question.approves != null,
     )
 }
 
@@ -99,6 +106,9 @@ internal class ThreadView(
     private var views: List<QuestionView> = emptyList()
     private var html: String? = null
 
+    /** Marks the Approve links of this view; an answer's markdown cannot know it. */
+    private val nonce = Random.nextInt(1, Int.MAX_VALUE)
+
     init {
         Disposer.register(parent, pane)
         add(scrollPane, BorderLayout.CENTER)
@@ -121,7 +131,7 @@ internal class ThreadView(
         messages = threads.flatten()
         val models = shown.map { (thread, heading) -> ThreadModel(messageViews(thread), heading) }
         views = models.flatMap { it.messages }
-        val rendered = JourneyHtml.renderThreads(models)
+        val rendered = JourneyHtml.renderThreads(models, nonce)
         // Setting the same page again would only lose the selection.
         if (rendered == html) return
         val bar = scrollPane.verticalScrollBar
@@ -172,6 +182,7 @@ internal class ThreadView(
                 TargetKind.TOUCHED -> openJourney(question.selection.touchesJourney)
                 TargetKind.JOURNEY -> openJourney(question.journeyId)
                 TargetKind.RESPOND -> onReply(message, null, at)
+                TargetKind.APPROVE -> if (target.step == nonce) approve(question.id)
                 TargetKind.PARENT, TargetKind.THREAD -> Unit
             }
         } else if (JourneyHtml.isDeadReference(href)) {
@@ -179,6 +190,10 @@ internal class ThreadView(
         } else if (href.startsWith("http://", ignoreCase = true) || href.startsWith("https://", ignoreCase = true)) {
             BrowserUtil.browse(href)
         }
+    }
+
+    private fun approve(id: String) {
+        service.send({ service.approve(id) }) { _, problem -> if (problem != null) service.warn(problem) }
     }
 
     private fun openJourney(id: String?) {

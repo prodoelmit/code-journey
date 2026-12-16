@@ -39,9 +39,11 @@ internal object JourneyPane {
             th, td { padding: ${vertical}px ${horizontal}px; border-style: solid; border-width: 0 0 ${line}px 0;
                      border-color: ${tint(RULE_TINT)}; }
             th { text-align: left; font-weight: bold; background-color: ${tint(HEADER_TINT)}; }
+            td.approve { border-width: ${line}px; border-color: ${tint(BUTTON_TINT)}; background-color: ${tint(HEADER_TINT)}; }
         """.trimIndent()
     }
 
     private const val RULE_TINT = 0.22
     private const val HEADER_TINT = 0.07
+    private const val BUTTON_TINT = 0.45
 }

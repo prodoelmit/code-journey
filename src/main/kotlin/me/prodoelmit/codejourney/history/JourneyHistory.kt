@@ -6,12 +6,15 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import me.prodoelmit.codejourney.model.JourneyStep
+import me.prodoelmit.codejourney.questions.ProposalState
 import me.prodoelmit.codejourney.questions.Question
 import me.prodoelmit.codejourney.questions.QuestionException
 import me.prodoelmit.codejourney.questions.QuestionIntent
 import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.questions.QuestionThread
+import me.prodoelmit.codejourney.questions.SelectionKind
+import me.prodoelmit.codejourney.questions.proposalState
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -238,6 +241,11 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
             id, null, 0, selection, text, askedAt,
             parentId = parent?.id, threadId = parent?.let { threadOf(it, older) }, intent = intent,
         )
+        addEditor(older, question)
+        return question
+    }
+
+    private fun addEditor(older: List<Question>, question: Question) {
         var kept = older + question
         while (kept.size > EDITOR_LIMIT) {
             // Whole threads go, fully answered ones first; never the one just asked in.
@@ -247,7 +255,6 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
             kept = kept.filterNot { it.id in ids }
         }
         writeEditor(kept)
-        return question
     }
 
     private fun threadOf(question: Question, questions: List<Question>): String =
@@ -261,12 +268,81 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
         return parent
     }
 
-    /** Puts [answer] under the pending question [id]. */
+    /**
+     * Puts [answer] under the pending question [id].
+     *
+     * @param proposal whether the diffs of the answer are offered for approval; they must then carry both texts
+     */
     @Synchronized
-    fun answer(id: String, answer: JourneyStep): Question {
-        val answered = pending(id).copy(status = QuestionStatus.ANSWERED, answer = answer, answeredAt = clock())
+    fun answer(id: String, answer: JourneyStep, proposal: Boolean = false): Question {
+        val pending = pending(id)
+        if (proposal) checkProposal(answer)
+        val answered = pending.copy(
+            status = QuestionStatus.ANSWERED, answer = answer, answeredAt = clock(), proposal = proposal,
+        )
         replace(answered)
         return answered
+    }
+
+    /** What is approved must be what was shown, so the diffs may not depend on anything read later. */
+    internal fun checkProposal(answer: JourneyStep) {
+        fun fail(message: String): Nothing = throw QuestionException("Not a proposal: $message")
+        val diffs = answer.diffs.orEmpty()
+        if (diffs.isEmpty()) fail("the answer has no diffs")
+        diffs.forEachIndexed { index, diff ->
+            val name = "diff ${index + 1}"
+            val before = diff.before_text
+            val after = diff.after_text
+            if (diff.file.isBlank()) fail("$name has a blank file")
+            if (diff.base_ref != null || diff.head_ref != null) fail("$name uses base_ref or head_ref; give both texts")
+            if (before == null || after == null) fail("$name needs before_text and after_text")
+            if (before == after) fail("$name changes nothing")
+            if ('\u0000' in before || '\u0000' in after) fail("$name holds binary content")
+            if (maxOf(utf8Size(before), utf8Size(after)) > MAX_PROPOSAL_BYTES) fail("$name is larger than 1 MB")
+        }
+    }
+
+    private fun utf8Size(text: String): Int = text.encodeToByteArray().size
+
+    /** A message and whether it was made by this call. */
+    data class Approval(val question: Question, val created: Boolean)
+
+    /**
+     * Saves the user's consent to the proposal in the answer to [id], as a message of its thread. A proposal is
+     * approved once: again returns the message made the first time.
+     *
+     * For the user interface only: nothing an agent calls may lead here.
+     */
+    @Synchronized
+    fun approve(id: String): Approval {
+        val proposal = question(id) ?: throw QuestionException("This proposal is not in the history any more")
+        val answer = proposal.answer
+        if (!proposal.proposal || answer == null) throw QuestionException("Question $id has no proposal")
+        val journeyId = proposal.journeyId
+        val older = if (journeyId == null) editorQuestions() else questions(journeyId)
+        val thread = QuestionThread.of(older).first { thread -> thread.messages.any { it.id == id } }
+        when (proposalState(proposal, thread.messages)) {
+            ProposalState.APPROVED -> return Approval(thread.messages.first { it.approves == id }, created = false)
+            ProposalState.REPLACED -> throw QuestionException("A newer proposal replaced this one")
+            ProposalState.OPEN -> {}
+        }
+        // Later than the newest, so that it is the last message even within one millisecond.
+        val askedAt = maxOf(clock(), older.maxOf { it.askedAt } + 1)
+        val files = answer.diffs.orEmpty().map { it.file }.distinct().joinToString(", ")
+        val approval = Question(
+            "q-${askedAt.toString(36)}-${UUID.randomUUID().toString().take(6)}",
+            journeyId,
+            proposal.step,
+            QuestionSelection(SelectionKind.ANSWER, "", inReplyTo = id),
+            "Approved. Apply the diffs of your answer to $id: $files. Nothing else is approved.",
+            askedAt,
+            parentId = id,
+            threadId = thread.id,
+            intent = QuestionIntent.REQUEST,
+            approves = id,
+        )
+        if (journeyId == null) addEditor(older, approval) else writeQuestions(journeyId, older + approval)
+        return Approval(approval, created = true)
     }
 
     private fun replace(question: Question) {
@@ -332,6 +408,7 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
     companion object {
         const val LIMIT = 30
         const val EDITOR_LIMIT = 200
+        private const val MAX_PROPOSAL_BYTES = 1024 * 1024
         private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024
         private val ID = Regex("j-[0-9a-z]+-[0-9a-f]+")
         private val LOG = logger<JourneyHistory>()

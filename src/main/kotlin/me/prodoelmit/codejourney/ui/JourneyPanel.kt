@@ -167,7 +167,7 @@ class JourneyPanel(private val project: Project, parent: Disposable) : JPanel(Bo
                     threads[target.step]?.getOrNull(index)?.let { openThread(it.first().question.id, at) }
 
                 TargetKind.QUESTION, TargetKind.PROMPT, TargetKind.REPLY, TargetKind.TOUCHED, TargetKind.RESPOND,
-                TargetKind.JOURNEY,
+                TargetKind.JOURNEY, TargetKind.APPROVE,
                 -> Unit
             }
         } else if (JourneyHtml.isDeadReference(href)) {

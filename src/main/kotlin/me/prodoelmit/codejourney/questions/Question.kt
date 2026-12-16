@@ -76,6 +76,8 @@ enum class QuestionIntent {
  * @param parentId the question in whose answer (or text) this follow-up was selected; null for a root question
  * @param threadId the root question of the thread; null for a root question
  * @param intent ask (explain only) or request (an action the user asks for)
+ * @param proposal whether the diffs of [answer] are a change the agent offers to make, for the user to approve
+ * @param approves the question whose proposal this message approves; only the Approve link sets it
  */
 @Serializable
 data class Question(
@@ -92,6 +94,8 @@ data class Question(
     @SerialName("parent_id") val parentId: String? = null,
     @SerialName("thread_id") val threadId: String? = null,
     val intent: QuestionIntent = QuestionIntent.ASK,
+    val proposal: Boolean = false,
+    val approves: String? = null,
 )
 
 /** A question cannot be asked or answered as requested; the message says why. */

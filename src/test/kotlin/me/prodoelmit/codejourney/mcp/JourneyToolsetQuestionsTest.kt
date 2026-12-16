@@ -89,6 +89,33 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
         service.ask(PageSelection(journey, 1, selection), text)
     }
 
+    fun testApprovalCarriesTheDiffsAndTypedTextDoesNot() {
+        val journey = show("Proposals").text("journey_id")
+        val question = ask(journey, "Fix?")
+        val diffs = """[{"file":"a.cpp","label":"one","before_text":"x","after_text":"y"}]"""
+        assertTrue(
+            failure("answer_question", """{"id":"${question.id}","markdown":"m","proposal":true}""")
+                .contains("Not a proposal"),
+        )
+        call("answer_question", """{"id":"${question.id}","markdown":"m","diffs":$diffs,"proposal":true}""").json()
+        val typed = await { service.reply(question.id, "Approved.", QuestionIntent.REQUEST) }
+        val approval = await { service.approve(question.id) }
+
+        val listed = call("get_questions", "{}").json().questions().associateBy { it.text("id") }
+
+        assertFalse(listed.getValue(typed.id)["approves"] is JsonObject)
+        val approves = listed.getValue(approval.id).getValue("approves").jsonObject
+        assertEquals(question.id, approves.text("question_id"))
+        assertEquals(
+            Json.parseToJsonElement(diffs), approves.getValue("diffs"),
+        )
+        val thread = listed.getValue(approval.id).getValue("thread").jsonArray.map { it.jsonObject }
+        assertEquals("true", thread.first().text("proposal"))
+        assertEquals(question.id, thread.last().text("approves"))
+        val parameters = tools.getValue("answer_question").descriptor.inputSchema.propertiesSchema.keys
+        assertTrue("proposal" in parameters && "approves" !in parameters)
+    }
+
     fun testSchemas() {
         fun schema(name: String) = tools.getValue(name).descriptor.inputSchema
         // The IDE resolves a project for EVERY call before the tool runs (McpSessionHandler's call handler ->
@@ -104,7 +131,7 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
         assertEquals(setOf("owner", "projects"), schema("subscribe_questions").requiredProperties)
         assertTrue(schema("get_questions").requiredProperties.isEmpty())
         assertEquals(
-            setOf("id", "markdown", "links", "code", "diffs", "projectPath"),
+            setOf("id", "markdown", "links", "code", "diffs", "proposal", "projectPath"),
             schema("answer_question").propertiesSchema.keys,
         )
         assertTrue("projectPath" in schema("show_journey").propertiesSchema.keys)

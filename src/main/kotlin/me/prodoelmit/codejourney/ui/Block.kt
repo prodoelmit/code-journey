@@ -2,6 +2,7 @@ package me.prodoelmit.codejourney.ui
 
 import me.prodoelmit.codejourney.model.LinkStatus
 import me.prodoelmit.codejourney.model.Problem
+import me.prodoelmit.codejourney.questions.ProposalState
 
 /** A piece of the rendered page, in reading order. */
 sealed interface Block {
@@ -47,7 +48,7 @@ sealed interface Block {
     data class ThreadTitle(val index: Int, val heading: ThreadHeading) : Block
 
     /** @param index 0-based among the messages of the page, @param answer what shows the answer */
-    data class Message(val index: Int, val view: QuestionView, val answer: List<Block>) : Block
+    data class Message(val index: Int, val view: QuestionView, val answer: List<Block>, val approveHref: String) : Block
 
     /** @param index of the last message of the thread */
     data class Reply(val index: Int) : Block
@@ -134,6 +135,8 @@ data class ThreadModel(val messages: List<QuestionView>, val heading: ThreadHead
  * @param replyTitle title of the journey that answers the question
  * @param re start of the question this one replies to, if that is not the message before it
  * @param request whether the user asked for an action rather than an explanation
+ * @param proposal set if the diffs of the answer are offered for approval
+ * @param approval whether the message is the user's approval of a proposal
  */
 data class QuestionView(
     val question: String,
@@ -143,4 +146,9 @@ data class QuestionView(
     val replyTitle: String? = null,
     val re: String? = null,
     val request: Boolean = false,
+    val proposal: ProposalView? = null,
+    val approval: Boolean = false,
 )
+
+/** @param files of the proposed diffs */
+data class ProposalView(val state: ProposalState, val files: List<String>)

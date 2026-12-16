@@ -3,6 +3,20 @@ package me.prodoelmit.codejourney.questions
 /** The question this one replies to; files of 0.7 may name it in the selection only. */
 val Question.effectiveParent: String? get() = parentId ?: selection.inReplyTo
 
+/** Whether a proposal can still be approved. */
+enum class ProposalState { OPEN, APPROVED, REPLACED }
+
+/**
+ * The state of the proposal in the answer to [proposal], given the other messages of its thread: approved once a
+ * message approves it, else replaced by a proposal answered later.
+ */
+fun proposalState(proposal: Question, thread: List<Question>): ProposalState {
+    if (thread.any { it.approves == proposal.id }) return ProposalState.APPROVED
+    val answeredAt = proposal.answeredAt ?: return ProposalState.OPEN
+    val newer = thread.any { it.id != proposal.id && it.proposal && (it.answeredAt ?: Long.MIN_VALUE) > answeredAt }
+    return if (newer) ProposalState.REPLACED else ProposalState.OPEN
+}
+
 /**
  * A view over the saved questions: a message is a question with its answer, a reply is a follow-up.
  *

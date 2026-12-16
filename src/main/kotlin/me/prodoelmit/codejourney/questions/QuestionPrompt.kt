@@ -43,6 +43,18 @@ object QuestionPrompt {
             appendFenced(question.selection.text)
             appendLine()
         }
+        val approved = question.approves?.let { id -> thread.firstOrNull { it.id == id }?.answer?.diffs }
+        if (approved != null) {
+            appendLine("I clicked Approve on your proposal in the answer to ${question.approves}. These are its diffs:")
+            for (diff in approved) {
+                appendLine()
+                appendLine("${diff.file}, before:")
+                appendFenced(diff.before_text.orEmpty())
+                appendLine("after:")
+                appendFenced(diff.after_text.orEmpty())
+            }
+            appendLine()
+        }
         val request = question.intent == QuestionIntent.REQUEST
         appendLine(if (request) "Request: ${question.question}" else "Question: ${question.question}")
         appendLine()

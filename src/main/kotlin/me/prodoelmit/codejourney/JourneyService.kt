@@ -155,6 +155,23 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         return question
     }
 
+    /**
+     * The user's approval of the proposal in the answer to [id]: saved in its thread and announced in the [feed]
+     * like a message. Again returns the message of the first time and announces nothing.
+     *
+     * For the Approve link only; no MCP tool may call it.
+     */
+    suspend fun approve(id: String): Question {
+        // Refreshed on refusal too: the view that offered the link is then behind.
+        val approval = try {
+            withContext(Dispatchers.IO) { history.approve(id) }
+        } finally {
+            refreshQuestions()
+        }
+        if (approval.created) announce(approval.question)
+        return approval.question
+    }
+
     /** Called once the question is saved and shown: whoever hears of it finds it. */
     private suspend fun announce(question: Question) {
         val failure = withContext(Dispatchers.IO) {
@@ -250,12 +267,13 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
      * @throws QuestionException if there is no such question or it is answered
      * @throws IOException if the answer cannot be saved
      */
-    suspend fun answer(id: String, answer: JourneyStep): Pair<Question, JourneyResult> {
+    suspend fun answer(id: String, answer: JourneyStep, proposal: Boolean = false): Pair<Question, JourneyResult> {
         val (question, root) = withContext(Dispatchers.IO) {
             val question = history.pending(id)
+            if (proposal) history.checkProposal(answer)
             question to question.journeyId?.let(history::get)?.root
         }
-        val shown = locate(answer, root)
+        val shown = locate(answer, root, proposal)
         val report = journeyResult(
             listOf(answer),
             listOf(shown.links.map { it.outcome }),
@@ -264,7 +282,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
             feed.file.toString(),
         )
         (shown.links + shown.blocks.code.map { it.target }).forEach { it.marker?.dispose() }
-        val answered = withContext(Dispatchers.IO) { history.answer(id, answer) }
+        val answered = withContext(Dispatchers.IO) { history.answer(id, answer, proposal) }
         refreshQuestions()
         return answered to report
     }
@@ -278,9 +296,11 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
         else resolve(JourneyLink(file, anchor, selected.startLine), root)
     }
 
-    private suspend fun locate(step: JourneyStep, root: String?): ShownAnswer {
+    /** @param proposal whether to show every diff inline: the user approves what they see */
+    private suspend fun locate(step: JourneyStep, root: String?, proposal: Boolean): ShownAnswer {
         val links = step.links.orEmpty().map { resolve(it, root) }
-        val loaded = blocks.load(listOf(step), root)
+        val displayed = if (proposal) step.copy(diffs = step.diffs?.map { it.copy(inline = true) }) else step
+        val loaded = blocks.load(listOf(displayed), root)
         return ShownAnswer(step, links, loaded.single(), blocks.style(loaded).single())
     }
 
@@ -303,7 +323,7 @@ class JourneyService(private val project: Project, private val scope: CoroutineS
             } ?: ShownQuestion(
                 question,
                 targetOf(question.selection, journey?.root),
-                question.answer?.let { locate(it, journey?.root) },
+                question.answer?.let { locate(it, journey?.root, question.proposal) },
                 replyTitle,
                 journey?.root,
                 journey?.title,
