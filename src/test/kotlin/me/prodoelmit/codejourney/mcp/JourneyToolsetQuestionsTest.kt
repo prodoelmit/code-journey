@@ -29,10 +29,7 @@ import me.prodoelmit.codejourney.questions.QuestionPrompt
 import me.prodoelmit.codejourney.questions.QuestionSubscriptions
 import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.SelectionKind
-import me.prodoelmit.codejourney.ui.JourneyHtml
 import me.prodoelmit.codejourney.ui.PageSelection
-import me.prodoelmit.codejourney.ui.QuestionView
-import me.prodoelmit.codejourney.ui.StepView
 import java.util.concurrent.Callable
 
 /** The question tools, called the way the IDE's MCP server calls them. */
@@ -333,37 +330,30 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
         val expected = mapOf(
             "id" to followUp.id, "parent_id" to root.id, "thread_id" to root.id, "intent" to "request",
             "parent_question" to "Why?", "parent_answer" to "A pre-existing issue, out of scope.",
-            "in_reply_to" to root.id, "selection_kind" to "answer",
+            "in_reply_to" to root.id, "selection_kind" to "answer", "quote" to "pre-existing issue",
         )
         assertEquals(expected, expected.keys.associateWith { info.text(it) })
+        // The place is that of the first message, and the whole thread comes along.
+        val place = info.getValue("place").jsonObject
+        assertEquals(listOf("code", "x"), listOf(place.text("selection_kind"), place.text("selected_text")))
+        val thread = info.getValue("thread").jsonArray.map { it.jsonObject }
+        assertEquals(listOf(root.id, followUp.id), thread.map { it.text("id") })
+        assertEquals(listOf("A pre-existing issue, out of scope.", "null"), thread.map { it.text("answer") })
+        assertEquals(listOf("null", "pre-existing issue"), thread.map { it.text("quote") })
         // A root question has none of it.
         val rootInfo = call("get_questions", """{"status":"all"}""").json().questions().first { it.text("id") == root.id }
         assertEquals("null", rootInfo.text("parent_id"))
         assertEquals("ask", rootInfo.text("intent"))
+        assertEquals(listOf("null", "null"), listOf(rootInfo.text("quote"), rootInfo.text("place")))
 
         call("answer_question", """{"id":"${followUp.id}","markdown":"Marked a TODO in a.cpp."}""").json()
         PlatformTestUtil.waitWithEventsDispatching(
             "Not shown", { service.journey?.questions?.size == 2 && service.journey?.questions?.all { it.answer != null } == true }, 30,
         )
 
-        // Shown nested: the follow-up and its answer come after the parent's answer, in a blockquote.
         val shown = service.journey!!.questions.map { it.question }
         assertEquals(listOf(root.id, followUp.id), shown.map { it.id })
         assertEquals(QuestionIntent.REQUEST, shown[1].intent)
-        val views = shown.mapIndexed { index, question ->
-            QuestionView(
-                step = 0, question = question.question, selected = question.selection.text, answered = true,
-                answer = StepView(null, question.answer!!.text, emptyList()),
-                parent = question.parentId?.let { id -> shown.indexOfFirst { it.id == id } }, request = question.intent == QuestionIntent.REQUEST,
-            ).also { assertEquals(index, shown.indexOf(question)) }
-        }
-        val html = JourneyHtml.render("T", listOf(StepView("S", "prose", emptyList())), views)
-        val parentAnswer = html.indexOf("A pre-existing issue")
-        val quote = html.indexOf("<blockquote>", parentAnswer)
-        assertTrue(html, parentAnswer in 0 until quote)
-        assertTrue(html, quote < html.indexOf("mark a TODO") && html.indexOf("mark a TODO") < html.indexOf("Marked a TODO"))
-        assertTrue(html, "<b>Request</b>" in html)
-        assertEquals(2, Regex("""<div id="cj-question-\d">""").findAll(html).count())
         // A follow-up cannot name another journey's question.
         val other = show("Other").text("journey_id")
         val foreign = runCatching {

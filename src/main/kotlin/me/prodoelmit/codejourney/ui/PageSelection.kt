@@ -18,10 +18,14 @@ data class PageSelection(val journeyId: String, val step: Int, val selection: Qu
 
         fun questionId(index: Int) = "cj-question-$index"
 
+        /** The lines that open the threads of a step; no question can be asked there. */
+        fun threadsId(step: Int) = "cj-threads-$step"
+
         /** The id of the excerpt or diff behind [target]. */
         fun blockId(target: Target) = "cj-${target.kind.segment}-${target.step}-${target.index}"
 
         private val BLOCK = Regex("cj-(code|diff)-(\\d+)-(\\d+)")
+        private val GUTTER = Regex("""^ *\d+  """)
         private val HUNK = Regex("""@@ -(\d+),\d+ \+(\d+),\d+ @@.*""")
 
         /**
@@ -33,18 +37,14 @@ data class PageSelection(val journeyId: String, val step: Int, val selection: Qu
             val (from, to) = trimmed(document, start, end) ?: return null
             val first = path(document, from)
             val last = path(document, to - 1)
+            if (first.keys.any { it.startsWith("cj-threads-") }) return null
 
             val step = (first.keys + last.keys).firstNotNullOfOrNull { id ->
                 id.removePrefix("cj-step-").takeIf { it != id }?.toIntOrNull()
             } ?: return null
-            val question = first.keys.firstNotNullOfOrNull { id ->
-                id.removePrefix("cj-question-").takeIf { it != id }?.toIntOrNull()
-            }?.let { journey.questions.getOrNull(it)?.question }
-
             val whole = QuestionSelection(
-                kind = if (question == null) SelectionKind.PROSE else SelectionKind.ANSWER,
+                kind = SelectionKind.PROSE,
                 text = cut(document.getText(from, to - from)),
-                inReplyTo = question?.id,
             )
             val block = first.keys.firstOrNull { BLOCK.matches(it) && it in last.keys }
             val selection = block?.let { id ->
@@ -58,24 +58,40 @@ data class PageSelection(val journeyId: String, val step: Int, val selection: Qu
                     diff(journey, unit.toInt(), index.toInt(), rendered, range, whole)
                 }
             } ?: whole
-            return PageSelection(journeyId, step + 1, selection)
+            val occurrence = ThreadAnchors.occurrence(document, step, selection, from)
+            return PageSelection(journeyId, step + 1, selection.copy(occurrence = occurrence.takeIf { it > 0 }))
         }
 
         /**
-         * What the selection `[start, end)` of [document], the page of the Questions tab, is about: text of the
-         * question or answer [questions] shows there, so a follow-up to it; null if it holds no text or lies in none.
+         * What the selection `[start, end)` of [document], a page of threads, quotes: text of the message
+         * [messages] shows there, so a reply to it; null if it holds no text or lies in no message.
          */
-        fun ofQuestions(questions: List<Question>, document: Document, start: Int, end: Int): QuestionSelection? {
+        fun ofQuestions(messages: List<Question>, document: Document, start: Int, end: Int): QuestionSelection? {
             val (from, to) = trimmed(document, start, end) ?: return null
             val first = path(document, from)
             val asked = first.keys.firstNotNullOfOrNull { id ->
                 id.removePrefix("cj-question-").takeIf { it != id }?.toIntOrNull()
-            }?.let { questions.getOrNull(it) } ?: return null
-            return QuestionSelection(
-                kind = SelectionKind.ANSWER,
-                text = cut(document.getText(from, to - from)),
-                inReplyTo = asked.id,
-            )
+            }?.let { messages.getOrNull(it) } ?: return null
+            // In a code excerpt the line numbers are not part of the quote.
+            val code = first.entries.firstOrNull { it.key.startsWith("cj-code-") }?.value
+            val text = if (code == null) document.getText(from, to - from) else withoutGutter(document, code, from, to)
+            if (text.isBlank()) return null
+            return QuestionSelection(kind = SelectionKind.ANSWER, text = cut(text), inReplyTo = asked.id)
+        }
+
+        /** The text of [from, to) without the line numbers in front of the lines of [code], see StyledCode. */
+        private fun withoutGutter(document: Document, code: Element, from: Int, to: Int): String {
+            var offset = code.startOffset
+            val rendered = document.getText(offset, code.endOffset - offset)
+            return rendered.split('\n').mapNotNull { line ->
+                val gutter = GUTTER.find(line)?.value?.length ?: 0
+                val start = maxOf(from - offset, gutter)
+                val end = minOf(to - offset, line.length)
+                val touched = from <= offset + line.length && to > offset
+                offset += line.length + 1
+                if (touched) line.substring(start.coerceAtMost(line.length), end.coerceAtLeast(start.coerceAtMost(line.length)))
+                else null
+            }.joinToString("\n")
         }
 
         /** [start, end) without the blank edges, which belong to the neighbouring elements; null if nothing is left. */
@@ -113,7 +129,7 @@ data class PageSelection(val journeyId: String, val step: Int, val selection: Qu
             range: IntRange,
             whole: QuestionSelection,
         ): QuestionSelection? {
-            val code = journey.shownBlocks(unit)?.code?.getOrNull(index) ?: return null
+            val code = journey.blocks.getOrNull(unit)?.code?.getOrNull(index) ?: return null
             val first = code.firstLine ?: return null
             val last = code.lastLine ?: return null
             val lines = touched(rendered, range)
@@ -148,7 +164,7 @@ data class PageSelection(val journeyId: String, val step: Int, val selection: Qu
             range: IntRange,
             whole: QuestionSelection,
         ): QuestionSelection? {
-            val diff = journey.shownBlocks(unit)?.diffs?.getOrNull(index) ?: return null
+            val diff = journey.blocks.getOrNull(unit)?.diffs?.getOrNull(index) ?: return null
             class Line(val sign: Char, val before: Int, val after: Int)
 
             var before = 0

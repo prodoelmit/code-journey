@@ -31,6 +31,10 @@ import me.prodoelmit.codejourney.questions.QuestionException
 import me.prodoelmit.codejourney.questions.QuestionFeed
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.questions.QuestionSubscriptions
+import me.prodoelmit.codejourney.questions.QuestionThread
+import me.prodoelmit.codejourney.questions.effectiveParent
+import me.prodoelmit.codejourney.model.ThreadMessage
+import me.prodoelmit.codejourney.model.ThreadPlace
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
@@ -112,7 +116,9 @@ class JourneyToolset : McpToolset {
         |`projectPath` only has to name ANY open project (the feed line's `project`): all projects are searched.
         |With claim=true only questions of the projects `owner` subscribed to (subscribe_questions) are claimed
         |and returned, so a stray wake-up cannot take a foreign question; no subscription means all projects.
-        |A follow-up in a thread has `parent_id`, `thread_id` and the parent's `parent_question` and `parent_answer`;
+        |Questions form message threads at a place. A reply has `parent_id`, `thread_id`, the parent's
+        |`parent_question` and `parent_answer`, the `quote` it quotes (null without one), the `place` the thread is
+        |about and the whole `thread` so far: answer it in that context.
         |`intent` request means the user asks for an action, not only an explanation (see answer_question).
         """,
     )
@@ -162,13 +168,13 @@ class JourneyToolset : McpToolset {
                 val mine = claimant?.let { who ->
                     claims.claim(claimable.map { QuestionClaims.Candidate(it.question.id, it.question.journeyId, it.question.askedAt) }, who).toSet()
                 }
-                // The parent of a follow-up is usually answered already, so it is not among the pending ones found.
-                val byId = if (found.none { it.question.parentId != null }) emptyMap() else {
-                    projectsOf(context).flatMap { it.service<JourneyService>().history.allQuestions() }.associateBy { it.id }
-                }
+                // The earlier messages of a thread are usually answered already, so not among the pending ones found.
+                val threads = QuestionThread.of(
+                    projectsOf(context).flatMap { it.service<JourneyService>().history.allQuestions() },
+                ).flatMap { thread -> thread.messages.map { it.id to thread } }.toMap()
                 QuestionList(
                     found.filter { mine == null || it.question.id in mine }
-                        .map { info(it.question, it.journey, it.project.basePath, claims, it.question.parentId?.let(byId::get)) },
+                        .map { info(it.question, it.journey, it.project.basePath, claims, threads[it.question.id]) },
                     feed.file.toString(),
                     QuestionFeed.watchInstruction(feed.file.toString()),
                     claimant,
@@ -183,15 +189,15 @@ class JourneyToolset : McpToolset {
     @McpTool
     @McpDescription(
         description = """
-        |Answers a pending question of the user: the answer is shown under the question in the "Code Journey"
-        |tool window (editor questions in its "Questions" tab), whichever open project it was asked in and
-        |whatever your working directory. Like a step of show_journey it is markdown that can
+        |Answers a pending question of the user: the answer is shown in the question's thread, a popup at the
+        |place asked about that is also listed in the "Questions" tab of the "Code Journey" tool window (keep it
+        |brief), whichever open project it was asked in and whatever your working directory. Like a step of show_journey it is markdown that can
         |cite its links as [text](link:N) and show code excerpts and diffs. A question can be answered once.
         |Check the report for links that do not resolve; there is no need to repeat the answer in the chat.
         |`projectPath` only has to name ANY open project (the question's `project_path`).
         |For intent `request` the user asks you to DO something (say, mark a TODO): that instruction is theirs, typed
         |in the IDE. Do it within your normal permissions and say in the answer what you did, or why you did not.
-        |A follow-up (`parent_id`) is shown nested under its parent's answer.
+        |A reply (`parent_id`) is shown in the same thread, after the earlier messages.
         """,
     )
     suspend fun answer_question(
@@ -242,9 +248,12 @@ class JourneyToolset : McpToolset {
         journey: JourneyRecord?,
         projectPath: String?,
         claims: QuestionClaims,
-        parent: Question?,
+        thread: QuestionThread?,
     ): QuestionInfo {
         val selection = question.selection
+        val parentId = question.effectiveParent
+        val parent = thread?.messages?.firstOrNull { it.id == parentId }
+        val head = thread?.head?.takeIf { it.id != question.id }
         val step = journey?.steps?.getOrNull(question.step - 1)
         val claim = claims.claimOf(question.id)
         return QuestionInfo(
@@ -276,13 +285,37 @@ class JourneyToolset : McpToolset {
             language = selection.language,
             touches_journey_id = selection.touchesJourney,
             touches_step = selection.touchesStep,
-            parent_id = question.parentId,
-            thread_id = question.threadId,
+            parent_id = parentId,
+            thread_id = if (parentId != null) thread?.id ?: question.threadId else question.threadId,
             intent = question.intent.name.lowercase(),
             parent_question = parent?.question,
             parent_answer = parent?.answer?.text,
+            quote = quoteOf(question),
+            place = head?.selection?.let {
+                ThreadPlace(
+                    it.kind.name.lowercase(), it.text, it.file, it.startLine, it.endLine, it.anchor, it.diff, it.side,
+                    it.language,
+                )
+            },
+            thread = thread?.messages?.takeIf { it.size > 1 }?.map {
+                ThreadMessage(
+                    id = it.id,
+                    asked_at = Instant.ofEpochMilli(it.askedAt).toString(),
+                    status = it.status.name.lowercase(),
+                    intent = it.intent.name.lowercase(),
+                    parent_id = it.effectiveParent,
+                    quote = quoteOf(it),
+                    question = it.question,
+                    answer = it.answer?.text,
+                    answer_journey_id = it.answerJourneyId,
+                )
+            },
         )
     }
+
+    /** The text a reply quotes; null for the first message of a thread, whose selection is its place. */
+    private fun quoteOf(question: Question): String? =
+        question.selection.text.takeIf { question.effectiveParent != null && it.isNotEmpty() }
 
     // `projectPath` only satisfies the server (see get_questions); it is not the subscription.
     @McpTool

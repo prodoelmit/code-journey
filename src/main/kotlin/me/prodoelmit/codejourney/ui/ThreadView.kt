@@ -1,0 +1,208 @@
+package me.prodoelmit.codejourney.ui
+
+import com.intellij.ide.BrowserUtil
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.DataKey
+import com.intellij.openapi.actionSystem.DataSink
+import com.intellij.openapi.actionSystem.UiDataProvider
+import com.intellij.openapi.components.service
+import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.MessageType
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.ui.PopupHandler
+import com.intellij.ui.awt.RelativePoint
+import com.intellij.ui.components.JBScrollPane
+import com.intellij.util.ui.ExtendableHTMLViewFactory
+import com.intellij.util.ui.JBUI
+import me.prodoelmit.codejourney.JourneyService
+import me.prodoelmit.codejourney.ShownQuestion
+import me.prodoelmit.codejourney.questions.QuestionIntent
+import me.prodoelmit.codejourney.questions.QuestionPrompt
+import me.prodoelmit.codejourney.questions.QuestionSelection
+import me.prodoelmit.codejourney.questions.QuestionStatus
+import me.prodoelmit.codejourney.questions.QuestionThread
+import me.prodoelmit.codejourney.questions.effectiveParent
+import java.awt.BorderLayout
+import java.awt.Point
+import java.awt.datatransfer.StringSelection
+import java.awt.event.MouseEvent
+import javax.swing.JPanel
+import javax.swing.SwingUtilities
+import javax.swing.event.HyperlinkEvent
+
+/** The messages of each thread of [questions], oldest first; the threads in the order they were started. */
+internal fun shownThreads(questions: List<ShownQuestion>): List<List<ShownQuestion>> {
+    val byId = questions.associateBy { it.question.id }
+    return QuestionThread.of(questions.map { it.question }).map { thread -> thread.messages.map { byId.getValue(it.id) } }
+}
+
+/** When something was last asked or answered in the thread. */
+internal fun activity(thread: List<ShownQuestion>): Long = QuestionThread("", thread.map { it.question }).activity
+
+internal fun isWaiting(thread: List<ShownQuestion>): Boolean = thread.any { it.question.status == QuestionStatus.PENDING }
+
+/** Where a thread is about: its journey and step, else the file and line. */
+internal fun placeOf(head: ShownQuestion): String {
+    val question = head.question
+    if (question.journeyId != null) return "${head.journeyTitle ?: "Journey"}, step ${question.step}"
+    val file = question.selection.file ?: return "Editor"
+    val line = head.target?.outcome?.line ?: question.selection.startLine
+    return file.substringAfterLast('/') + line?.let { ":$it" }.orEmpty()
+}
+
+private const val RE_WIDTH = 60
+
+internal fun messageViews(thread: List<ShownQuestion>): List<QuestionView> = thread.mapIndexed { index, shown ->
+    val question = shown.question
+    val parent = question.effectiveParent
+    val re = if (parent == null || parent == thread.getOrNull(index - 1)?.question?.id) null
+    else thread.firstOrNull { it.question.id == parent }?.question?.question?.let {
+        if (it.length <= RE_WIDTH) it else it.take(RE_WIDTH) + "\u2026"
+    }
+    QuestionView(
+        question = question.question,
+        selected = question.selection.text,
+        answered = question.status == QuestionStatus.ANSWERED,
+        answer = shown.answer?.let { stepView(it.step, it.links, it.blocks, it.style) },
+        replyTitle = shown.replyTitle,
+        re = re,
+        request = question.intent == QuestionIntent.REQUEST,
+    )
+}
+
+/**
+ * Threads as one page: the content of a thread popup and of the Questions tab. Selecting text of a message and
+ * [replyWithQuote] quotes it.
+ *
+ * @param followBottom whether the view stays at the newest message while it is scrolled there
+ * @param onReply replies to a message, quoting the text if not null, at the point if known
+ */
+internal class ThreadView(
+    private val project: Project,
+    parent: Disposable,
+    private val followBottom: Boolean,
+    private val onReply: (ShownQuestion, String?, RelativePoint?) -> Unit,
+) : JPanel(BorderLayout()), UiDataProvider {
+    private val service = project.service<JourneyService>()
+    val pane = JourneyPane.create {
+        imageResolverFactory { JourneyImages(service::answerImage) }
+        extensions(ExtendableHTMLViewFactory.Extensions.FIT_TO_WIDTH_IMAGES)
+    }
+    val scrollPane = JBScrollPane(pane)
+
+    /** The messages of the page; the index of one is its number there. */
+    var messages: List<ShownQuestion> = emptyList()
+        private set
+    private var threads: List<List<ShownQuestion>> = emptyList()
+    private var views: List<QuestionView> = emptyList()
+    private var html: String? = null
+
+    init {
+        Disposer.register(parent, pane)
+        add(scrollPane, BorderLayout.CENTER)
+        pane.isEditable = false
+        pane.border = JBUI.Borders.empty(8)
+        pane.addHyperlinkListener { event ->
+            val href = event.description ?: return@addHyperlinkListener
+            when (event.eventType) {
+                HyperlinkEvent.EventType.ACTIVATED -> follow(href, (event.inputEvent as? MouseEvent)?.let(::RelativePoint))
+                HyperlinkEvent.EventType.ENTERED -> pane.toolTipText = tooltip(href)
+                else -> pane.toolTipText = null
+            }
+        }
+        PopupHandler.installPopupMenu(pane, "CodeJourney.PageMenu", "CodeJourneyThread")
+    }
+
+    /** @param shown the messages of each thread with its heading */
+    fun show(shown: List<Pair<List<ShownQuestion>, ThreadHeading?>>) {
+        threads = shown.map { it.first }
+        messages = threads.flatten()
+        val models = shown.map { (thread, heading) -> ThreadModel(messageViews(thread), heading) }
+        views = models.flatMap { it.messages }
+        val rendered = JourneyHtml.renderThreads(models)
+        // Setting the same page again would only lose the selection.
+        if (rendered == html) return
+        val bar = scrollPane.verticalScrollBar
+        val first = html == null
+        val atBottom = followBottom && (first || bar.value + bar.visibleAmount >= bar.maximum - JBUI.scale(4))
+        val position = bar.value
+        html = rendered
+        pane.toolTipText = null
+        pane.text = rendered
+        if (first && !followBottom) pane.caretPosition = 0
+        else SwingUtilities.invokeLater { bar.value = if (atBottom) bar.maximum else position }
+    }
+
+    /** What the selected text quotes; null if it is not text of a message. */
+    fun quote(): QuestionSelection? =
+        PageSelection.ofQuestions(messages.map { it.question }, pane.document, pane.selectionStart, pane.selectionEnd)
+
+    fun hasSelection(): Boolean = pane.selectionEnd > pane.selectionStart
+
+    fun copySelection() = pane.copy()
+
+    fun replyWithQuote() {
+        val quote = quote() ?: return
+        val message = messages.firstOrNull { it.question.id == quote.inReplyTo } ?: return
+        val end = pane.modelToView2D(pane.selectionEnd)?.bounds
+        onReply(message, quote.text, end?.let { RelativePoint(pane, Point(it.x, it.y + it.height)) })
+    }
+
+    private fun tooltip(href: String): String? = JourneyHtml.tooltip(href, emptyList(), views)
+
+    private fun follow(href: String, at: RelativePoint?) {
+        val target = JourneyHtml.parseHref(href)
+        if (target != null) {
+            val perMessage = target.kind !in ANSWER_TARGETS
+            val message = messages.getOrNull(if (perMessage) target.index else target.step) ?: return
+            val answer = message.answer
+            val question = message.question
+            when (target.kind) {
+                TargetKind.LINK -> answer?.links?.getOrNull(target.index)?.let { service.navigate(it, message) }
+                TargetKind.CODE ->
+                    answer?.blocks?.code?.getOrNull(target.index)?.let { service.navigate(it.target, message) }
+
+                TargetKind.DIFF -> answer?.blocks?.diffs?.getOrNull(target.index)?.let(service::openDiff)
+                TargetKind.IMAGE -> answer?.blocks?.images?.getOrNull(target.index)?.let(service::openImage)
+                TargetKind.QUESTION -> message.target?.let { service.navigate(it, message) }
+                TargetKind.PROMPT -> copyPrompt(message)
+                TargetKind.REPLY -> openJourney(question.answerJourneyId)
+                TargetKind.TOUCHED -> openJourney(question.selection.touchesJourney)
+                TargetKind.JOURNEY -> openJourney(question.journeyId)
+                TargetKind.RESPOND -> onReply(message, null, at)
+                TargetKind.PARENT, TargetKind.THREAD -> Unit
+            }
+        } else if (JourneyHtml.isDeadReference(href)) {
+            tooltip(href)?.let(service::warn)
+        } else if (href.startsWith("http://", ignoreCase = true) || href.startsWith("https://", ignoreCase = true)) {
+            BrowserUtil.browse(href)
+        }
+    }
+
+    private fun openJourney(id: String?) {
+        if (id == null) return
+        service.select(id)
+        service.showJourneyTab()
+    }
+
+    private fun copyPrompt(message: ShownQuestion) {
+        val thread = threads.firstOrNull { message in it }.orEmpty().map { it.question }
+        val prompt = QuestionPrompt.of(message.question, message.journeyTitle, message.root, thread)
+        CopyPasteManager.getInstance().setContents(StringSelection(prompt))
+        ToolWindowManager.getInstance(project)
+            .notifyByBalloon(JourneyService.TOOL_WINDOW_ID, MessageType.INFO, "Question copied as a prompt")
+    }
+
+    override fun uiDataSnapshot(sink: DataSink) {
+        sink[KEY] = this
+    }
+
+    companion object {
+        val KEY: DataKey<ThreadView> = DataKey.create("CodeJourney.ThreadView")
+
+        /** Targets of these kinds are of an answer: the step of the target names the message. */
+        private val ANSWER_TARGETS = setOf(TargetKind.LINK, TargetKind.CODE, TargetKind.DIFF, TargetKind.IMAGE)
+    }
+}

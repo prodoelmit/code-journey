@@ -3,7 +3,6 @@ package me.prodoelmit.codejourney.ui
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
-import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.DumbAwareAction
@@ -14,17 +13,6 @@ import com.intellij.psi.PsiDocumentManager
 import me.prodoelmit.codejourney.JourneyService
 import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.SelectionKind
-import com.intellij.openapi.ui.popup.JBPopup
-import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.openapi.ui.ComboBox
-import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.components.JBTextArea
-import me.prodoelmit.codejourney.questions.QuestionIntent
-import java.awt.BorderLayout
-import java.awt.event.InputEvent
-import java.awt.event.KeyEvent
-import javax.swing.JPanel
-import javax.swing.KeyStroke
 
 /**
  * Asks the agent a question about the text selected in the Code Journey page or, in a code editor, the selected
@@ -35,10 +23,11 @@ class AskAboutSelectionAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
-        val questions = e.getData(QuestionsPanel.KEY)
-        if (questions != null) {
+        val thread = e.getData(ThreadView.KEY)
+        e.presentation.text = if (thread != null) "Reply with Quote" else "Ask About Selection"
+        if (thread != null) {
             e.presentation.isVisible = true
-            e.presentation.isEnabled = questions.selection() != null
+            e.presentation.isEnabled = thread.quote() != null
             return
         }
         val panel = e.getData(JourneyPanel.KEY)
@@ -54,9 +43,9 @@ class AskAboutSelectionAction : DumbAwareAction() {
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-        val questions = e.getData(QuestionsPanel.KEY)
-        if (questions != null) {
-            questions.askAboutSelection()
+        val thread = e.getData(ThreadView.KEY)
+        if (thread != null) {
+            thread.replyWithQuote()
             return
         }
         val panel = e.getData(JourneyPanel.KEY)
@@ -69,8 +58,13 @@ class AskAboutSelectionAction : DumbAwareAction() {
         // Taken now: the selection may change while the question is typed.
         val question = EditorQuestion.of(project, editor) ?: return
         val service = project.service<JourneyService>()
-        AskPopup(project) { text, intent -> service.submitEditor(question.selection, question.path, text, intent) }.popup
-            .showInBestPositionFor(editor)
+        val selection = question.selection
+        val lines = listOfNotNull(selection.startLine, selection.endLine).distinct().joinToString("-")
+        val place = selection.file.orEmpty().substringAfterLast('/') + ":" + lines
+        val start = NewThread(place, selection.text) { text, intent ->
+            service.askEditor(selection, text, question.path, intent)
+        }
+        ThreadPopup.ask(project, start).popup.showInBestPositionFor(editor)
     }
 }
 
@@ -129,68 +123,14 @@ class CopySelectionAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
-        val questions = e.getData(QuestionsPanel.KEY)
+        val thread = e.getData(ThreadView.KEY)
         val panel = e.getData(JourneyPanel.KEY)
-        e.presentation.isVisible = panel != null || questions != null
-        e.presentation.isEnabled = (questions?.hasSelection() ?: panel?.hasSelection()) == true
+        e.presentation.isVisible = panel != null || thread != null
+        e.presentation.isEnabled = (thread?.hasSelection() ?: panel?.hasSelection()) == true
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-        val questions = e.getData(QuestionsPanel.KEY)
-        if (questions != null) questions.copySelection() else e.getData(JourneyPanel.KEY)?.copySelection()
-    }
-}
-
-/**
- * The small input for a question, with the choice of what it is: "Ask" (explain only) or "Request" (an action
- * the agent is asked to carry out, such as marking a TODO). Enter sends, Shift+Enter breaks the line, Escape gives up.
- */
-internal class AskPopup(project: Project, onAsk: (String, QuestionIntent) -> Unit) {
-    val input = JBTextArea(4, 40).apply {
-        lineWrap = true
-        wrapStyleWord = true
-        emptyText.text = "Your question"
-        inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.SHIFT_DOWN_MASK), "insert-break")
-    }
-
-    /** What the typed text is. */
-    val intent = ComboBox(arrayOf(ASK, REQUEST)).apply {
-        toolTipText = "Ask: the agent only explains. Request: the agent may carry out the action you ask for."
-        addActionListener { input.emptyText.text = if (selectedItem == REQUEST) "What should be done?" else "Your question" }
-    }
-
-    private val content = JPanel(BorderLayout()).apply {
-        add(intent, BorderLayout.NORTH)
-        add(JBScrollPane(input), BorderLayout.CENTER)
-    }
-
-    val popup: JBPopup = JBPopupFactory.getInstance()
-        .createComponentPopupBuilder(content, input)
-        .setProject(project)
-        .setTitle("Ask About Selection")
-        .setAdText("Enter to send, Shift+Enter for a new line")
-        .setRequestFocus(true)
-        .setFocusable(true)
-        .setMovable(true)
-        .setResizable(true)
-        // A click elsewhere, say to look something up, must not lose the typed question.
-        .setCancelOnClickOutside(false)
-        .setCancelOnOtherWindowOpen(false)
-        .createPopup()
-
-    init {
-        val enter = CustomShortcutSet(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0))
-        DumbAwareAction.create {
-            val question = input.text.trim()
-            if (question.isEmpty()) return@create
-            val chosen = if (intent.selectedItem == REQUEST) QuestionIntent.REQUEST else QuestionIntent.ASK
-            popup.closeOk(null)
-            onAsk(question, chosen)
-        }.registerCustomShortcutSet(enter, input, popup)
-    }
-
-    private companion object {
-        const val ASK = "Ask"
-        const val REQUEST = "Request"
+        val thread = e.getData(ThreadView.KEY)
+        if (thread != null) thread.copySelection() else e.getData(JourneyPanel.KEY)?.copySelection()
     }
 }

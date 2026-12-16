@@ -98,12 +98,16 @@ class ShownAnswer(
 /**
  * @param target where the selected code is; null for a selection that is not of code
  * @param replyTitle title of the journey answering the question; null if there is none in the history
+ * @param root of the question's journey, which its code is located from
+ * @param journeyTitle null for an editor question
  */
 class ShownQuestion(
     val question: Question,
     val target: ResolvedLink?,
     val answer: ShownAnswer?,
     val replyTitle: String?,
+    val root: String? = null,
+    val journeyTitle: String? = null,
 ) {
     fun markers(): List<RangeMarker> {
         val targets = listOfNotNull(target) +
@@ -116,8 +120,7 @@ class ShownQuestion(
 data class ParentJourney(val id: String, val title: String)
 
 /**
- * The shown journey. Its steps and the answers under its questions are its *units*, numbered through:
- * first the [steps], then one per entry of [questions].
+ * The shown journey.
  *
  * @param id of the history entry this was shown from; null if it could not be saved
  */
@@ -134,24 +137,16 @@ class Journey(
     @Volatile var styles: List<StepStyle>,
     val parent: ParentJourney? = null,
 ) {
-    /** In the order asked; written on the EDT only once the journey is shown. */
+    /** In the order asked; written on the EDT only once the journey is shown. The service owns their markers. */
     @Volatile
     var questions: List<ShownQuestion> = emptyList()
 
-    private val stepImages by lazy { images(blocks) }
+    private val stepImages by lazy {
+        blocks.flatMap { it.images }.mapNotNull { image -> image.loaded.image?.let { image.url to it } }.toMap()
+    }
 
-    fun image(url: String) = stepImages[url] ?: images(questions.mapNotNull { it.answer?.blocks })[url]
-
-    private fun images(shown: List<ShownStep>) =
-        shown.flatMap { it.images }.mapNotNull { image -> image.loaded.image?.let { image.url to it } }.toMap()
-
-    private fun answer(unit: Int) = questions.getOrNull(unit - steps.size)?.answer
-
-    fun shownLinks(unit: Int): List<ResolvedLink>? = links.getOrNull(unit) ?: answer(unit)?.links
-
-    fun shownBlocks(unit: Int): ShownStep? = blocks.getOrNull(unit) ?: answer(unit)?.blocks
+    fun image(url: String) = stepImages[url]
 
     fun markers(): List<RangeMarker> =
-        (links.flatten() + blocks.flatMap { step -> step.code.map { it.target } }).mapNotNull { it.marker } +
-            questions.flatMap { it.markers() }
+        (links.flatten() + blocks.flatMap { step -> step.code.map { it.target } }).mapNotNull { it.marker }
 }

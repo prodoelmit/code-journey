@@ -30,6 +30,7 @@ enum class SelectionKind {
  * @param language of the file, for an editor selection
  * @param touchesJourney for an editor selection that lies in a link or excerpt of the journey shown when it was made
  * @param touchesStep 1-based step of that journey
+ * @param occurrence which match of [text] within its step the selection was, 0-based; null for the first
  */
 @Serializable
 data class QuestionSelection(
@@ -45,6 +46,7 @@ data class QuestionSelection(
     val language: String? = null,
     @SerialName("touches_journey") val touchesJourney: String? = null,
     @SerialName("touches_step") val touchesStep: Int? = null,
+    val occurrence: Int? = null,
 )
 
 @Serializable

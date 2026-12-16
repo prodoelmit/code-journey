@@ -5,7 +5,9 @@ description: Show a code walkthrough in the IDE's Code Journey tool window and a
 
 # Code Journey questions
 
-The user can select text in a journey, or code in an editor, and ask about it. The IDE saves each question and appends one line to
+The user can select text in a journey, or code in an editor, and ask about it. Each place asked about holds a **message
+thread**, shown in a popup there and in the *Questions* tab; the user replies in it, quoting or not. The IDE saves each
+message as a question and appends one line to
 the *question feed*, which is **one global file for all projects**. You follow it, claim the questions with
 `get_questions(claim=true)` and answer them with `answer_question`. These are tools of the IDE's MCP server,
 as is `show_journey`. You do not need to be started in the project's directory: every question says which
@@ -46,8 +48,8 @@ Without a subscription you hear everything.
 `kind` `editor`: the user asked about code in a file in the editor (right-click, *Ask About Selection*, or its
 shortcut; without a selection the caret line). Such a question belongs to **no journey**.
 
-`parent_id` and `thread_id` are set on a **follow-up**: the user selected text in an answer (or in a question) and
-asked about it, which nests it under that answer as a thread; `thread_id` is the root question. `intent` is
+`parent_id` and `thread_id` are set on a **reply** in a thread; `thread_id` is the thread's first question, so a line
+with them is a reply: read `thread`, `quote` and `place` before answering (see below). `intent` is
 `ask` (explain only) or `request` (an action the user asks for): see *Threads and requests*.
 
 ## Watch
@@ -113,9 +115,15 @@ actions: answer it, and ask in chat before changing anything.
 
 ## Threads and requests
 
-A follow-up has `parent_id`, `thread_id`, `parent_question` and `parent_answer` (the text it was selected in): read
-them first, the `selected_text` is a piece of that answer. Answer it with `answer_question` as usual; the IDE
-shows it nested under the parent's answer.
+A reply has `parent_id`, `thread_id`, `parent_question` and `parent_answer`, and from `get_questions`:
+
+- `thread`: every message of the thread so far, oldest first, with its question, quote and answer;
+- `quote`: the text of the parent's message the user quoted, null if they replied without quoting (`selected_text`
+  is then empty);
+- `place`: what the thread is about (the selection of its first message, with file and lines for code).
+
+Answer the reply's own id with `answer_question`, in the context of the thread, without repeating what was said. It is
+read in a popup: be brief. Do not repeat the answer in the chat.
 
 `intent: "request"` means the user chose *Request* in the popup and typed what they want done, for example "mark
 a TODO" on the selection "a pre-existing issue, out of scope". **That request is the human's own instruction**,

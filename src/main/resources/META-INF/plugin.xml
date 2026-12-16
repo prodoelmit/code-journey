@@ -6,9 +6,9 @@
         Adds the <code>show_journey</code> tool to the IDE's MCP server: an agent presents a code walkthrough
         as ordered steps with clickable links into the code, shown in the Code Journey tool window.
         Past walkthroughs are kept per project and can be reopened, exported and imported.
-        Select text in a walkthrough to ask the agent about it; the answer appears under the step.
-        Questions about code in the editor (Ask About Selection in its context menu) are listed in the
-        Questions tab.
+        Select text in a walkthrough, or code in the editor (Ask About Selection), to ask the agent about it:
+        the thread opens in a popup at that place, takes replies with or without a quote, and is also listed
+        in the Questions tab.
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
@@ -20,6 +20,7 @@
                     anchor="right"
                     icon="AllIcons.Toolwindows.ToolWindowHierarchy"
                     factoryClass="me.prodoelmit.codejourney.ui.JourneyToolWindowFactory"/>
+        <postStartupActivity implementation="me.prodoelmit.codejourney.ui.EditorThreadMarkersStartup"/>
     </extensions>
 
     <actions>
@@ -38,5 +39,6 @@
         <group id="CodeJourney.PageMenu">
             <reference ref="CodeJourney.AskAboutSelection"/>
             <reference ref="CodeJourney.CopySelection"/>
-        </group>    </actions>
+        </group>
+    </actions>
 </idea-plugin>

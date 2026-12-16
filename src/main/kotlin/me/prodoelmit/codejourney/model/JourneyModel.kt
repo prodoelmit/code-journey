@@ -203,7 +203,7 @@ data class QuestionInfo(
     val touches_journey_id: String?,
     @property:McpDescription(description = "For editor: the 1-based step of that journey.")
     val touches_step: Int?,
-    @property:McpDescription(description = "The question this one follows up, selected in its text or answer; null for a root question.")
+    @property:McpDescription(description = "The message this one replies to; null for the first message of a thread.")
     val parent_id: String?,
     @property:McpDescription(description = "The root question of the thread this one is in; null for a root question.")
     val thread_id: String?,
@@ -213,6 +213,40 @@ data class QuestionInfo(
     val parent_question: String?,
     @property:McpDescription(description = "Markdown of the parent's answer, for context; null without a parent or an answer.")
     val parent_answer: String?,
+    @property:McpDescription(description = "For a reply: the text it quotes from its parent's message. null without a quote, and for the first message.")
+    val quote: String?,
+    @property:McpDescription(description = "For a reply: the place the thread is about, the selection of its first message. null for the first message.")
+    val place: ThreadPlace?,
+    @property:McpDescription(description = "Every message of the thread, oldest first, this one included. null for a thread of one message.")
+    val thread: List<ThreadMessage>?,
+)
+
+/** The selection the first message of a thread was asked about; the fields are those of [QuestionInfo]. */
+@Serializable
+data class ThreadPlace(
+    val selection_kind: String,
+    val selected_text: String,
+    val file: String?,
+    val start_line: Int?,
+    val end_line: Int?,
+    val anchor: String?,
+    val diff: Int?,
+    val side: String?,
+    val language: String?,
+)
+
+/** A question of a thread with its answer. */
+@Serializable
+data class ThreadMessage(
+    val id: String,
+    val asked_at: String,
+    val status: String,
+    val intent: String,
+    val parent_id: String?,
+    val quote: String?,
+    val question: String,
+    val answer: String?,
+    val answer_journey_id: String?,
 )
 
 /** Result of `subscribe_questions`. */

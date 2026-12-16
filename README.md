@@ -14,27 +14,32 @@ Shift+Enter breaks the line. The popup's drop-down chooses what it is: **Ask** (
 **Request** (an action you ask for, such as "mark a TODO"; the agent may do it within its normal permissions and
 reports back in the answer).
 
-**Threads.** Select text in an *answer* (or in a question) and ask or request: the new question is a follow-up
-with `parent_id` and `thread_id` (the root question), shown nested under the answer it follows. The feed line,
-`get_questions` (with the parent's question and answer) and the answer carry it. The question appears under its step as *pending*, with the selected text and, for
-code, its file and line; the answer appears under it. *Copy as prompt* puts the question and its context on
-the clipboard for an agent that is not listening.
+**Threads.** A question opens a message thread in a popup at the place asked about. The journey text itself is not
+changed: the selected text is marked (amber while waiting, in the link colour once answered) and a line under the step
+names each thread; a click on either reopens the popup. Type to reply; to quote, select text of a message and choose
+*Reply with Quote* (same menu and shortcut). A reply is a follow-up with `parent_id` and `thread_id` (the thread's
+first question). *Copy as prompt* puts a message and its thread on the clipboard for an agent that is not listening.
 
 The same action is in the **code editor's** context menu, with the same shortcut: it asks about the selected
-text, else the caret line. Such a question belongs to no journey. It is listed, with its pending/answered state
-and answer, in the tool window's *Questions* tab, which opens when you ask; if the lines lie in a link or
-excerpt of the journey shown, the entry says which journey and step.
+text, else the caret line. Such a question belongs to no journey; its thread opens in the same popup and an icon
+in the gutter reopens it.
+
+The tool window's *Questions* tab lists all threads, of journeys and of the editor, newest activity first, with
+their state; reply there too. If an editor thread's lines lie in a link or excerpt of the journey shown when it
+was started, its entry says which journey and step.
 
 Questions are saved with the history, in `<journey id>.questions.json` beside the journey, and are deleted
-with it; editor questions are in `editor.questions.json` (the newest 200). Exported files do not contain them.
+with it; editor questions are in `editor.questions.json` (the newest 200; whole threads are dropped, answered
+ones first). Exported files do not contain them.
 
 - `get_questions(journey_id?, status?, claim?, owner?)` → `{questions: […], question_feed, watch, owner}`
   across **all open projects**, from any working directory (no `projectPath`); `status` is `pending`
   (default), `answered` or `all`. A question has `id, kind, project_path, claimed_by, claim_expires_at, status,
   question, asked_at, journey_id, journey_title, root, step, step_title, step_text, selection_kind,
   selected_text, file, start_line, end_line, anchor, language, diff, side, in_reply_to, touches_journey_id,
-  touches_step, answer, answer_journey_id, parent_id, thread_id, intent, parent_question, parent_answer`; what does
-  not apply is null. `kind` is `journey` or `editor`; an
+  touches_step, answer, answer_journey_id, parent_id, thread_id, intent, parent_question, parent_answer, quote,
+  place, thread`; what does not apply is null. `quote` is what a reply quotes, `place` the selection the thread is
+  about, `thread` all its messages. `kind` is `journey` or `editor`; an
   editor question has `journey_id`, `journey_title` and `step` null and `file` relative to `project_path`. The
   agent passes `project_path` as `projectPath` to the IDE's other tools when reading code. The IDE's MCP server
   resolves a project before **every** tool call, so `get_questions`, `answer_question` and `subscribe_questions`

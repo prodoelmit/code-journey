@@ -25,9 +25,12 @@ import me.prodoelmit.codejourney.questions.Question
 import me.prodoelmit.codejourney.questions.QuestionException
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.questions.SelectionKind
-import me.prodoelmit.codejourney.ui.AskPopup
+import me.prodoelmit.codejourney.questions.QuestionIntent
+import me.prodoelmit.codejourney.ui.NewThread
 import me.prodoelmit.codejourney.ui.JourneyPanel
 import me.prodoelmit.codejourney.ui.PageSelection
+import me.prodoelmit.codejourney.ui.QuestionsPanel
+import me.prodoelmit.codejourney.ui.ThreadPopup
 import java.awt.datatransfer.DataFlavor
 import java.io.File
 import java.util.concurrent.Callable
@@ -172,18 +175,23 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
         val line = service.feed!!.file.readLines().single()
         assertTrue(line, "\"question_id\":\"${question.id}\"" in line)
         assertFalse(line, "Why" in line || "row" in line)
-        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "Why nine & <so>?" in page() }, 30)
+        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "waiting" in page() }, 30)
         val text = page()
-        assertTrue(text, "pending" in text)
-        // Under its step, before the next one.
-        assertTrue(text, text.indexOf("Why nine") < text.indexOf("The second prose"))
-        assertTrue(text, text.indexOf("Why nine") > text.indexOf("row 12 of the file"))
+        // A line of the thread under its step, not the question itself.
+        assertFalse(text, "Why nine" in text)
+        assertTrue(text, text.indexOf("waiting \u00b7 1") in text.indexOf("row 12 of the file")..text.indexOf("The second prose"))
         assertEquals(9, service.journey!!.questions.single().target!!.outcome.line)
+        // And the quoted text is marked where it was selected.
+        val mark = panel.marks.single()
+        assertEquals("row 9 of", text.substring(mark.range.first, mark.range.last + 1))
+        assertTrue(mark.waiting)
+        assertEquals(1, panel.pane.highlighter.highlights.size)
     }
 
-    fun testAnswerRendersUnderTheQuestionWithItsLinks() {
+    fun testAnswerIsShownInTheThreadWithItsLinks() {
         showSample()
         val question = ask("first prose", "Meaning?")
+        val popup = ThreadPopup.open(project, question.id)
         val answer = JourneyStep(
             "It means [row twenty](link:1).",
             links = listOf(JourneyLink("sample.txt", "row 20 of the file", line = 1)),
@@ -195,25 +203,83 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
         assertEquals(QuestionStatus.ANSWERED, answered.status)
         assertEquals(20, report.links.single().line)
         assertEquals(25, report.code.single().first_line)
-        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "It means row twenty." in page() }, 30)
-        val text = page()
-        assertTrue(text, text.indexOf("Meaning?") < text.indexOf("It means"))
-        assertTrue(text, text.indexOf("row 25 of the file") < text.indexOf("The second prose"))
-        assertTrue(text, "answered" in text && "pending" !in text)
-        // The answer's links are those of unit 2: the first after the two steps.
-        assertEquals(20, service.journey!!.shownLinks(2)!!.single().outcome.line)
-        assertTrue(panel.pane.text, "journey://link/2/0" in panel.pane.text)
+        val thread = popup.view.pane
+        fun shown() = thread.document.let { it.getText(0, it.length) }
+        // The open popup follows.
+        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "It means row twenty." in shown() }, 30)
+        assertTrue(shown(), shown().indexOf("Meaning?") < shown().indexOf("It means"))
+        assertTrue(shown(), "answered" in shown() && "pending" !in shown())
+        assertTrue(thread.text, "journey://link/0/0" in thread.text)
+        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "answered" in page() }, 30)
+        assertFalse(page(), "It means" in page() || "Meaning?" in page())
+        assertFalse(panel.marks.single().waiting)
+        assertEquals(20, service.questions.single().answer!!.links.single().outcome.line)
 
-        // A follow-up question from the answer, and from the code in it.
-        val follow = select("It means")!!
-        assertEquals(1, follow.step)
-        assertEquals(SelectionKind.ANSWER to question.id, follow.selection.kind to follow.selection.inReplyTo)
-        val code = select("25 of the")!!.selection
-        assertEquals(SelectionKind.CODE, code.kind)
-        assertEquals(25 to question.id, code.startLine to code.inReplyTo)
+        // A quote from the code of the answer goes without the line numbers.
+        val from = shown().indexOf("25  row 25")
+        thread.select(from, from + "25  row 25 of".length)
+        assertEquals("row 25 of" to question.id, popup.view.quote()!!.let { it.text to it.inReplyTo })
+        Disposer.dispose(popup.popup)
 
         val again = runCatching { await { service.answer(question.id, JourneyStep("again")) } }
         assertTrue(again.toString(), generateSequence(again.exceptionOrNull()) { it.cause }.any { it is QuestionException })
+    }
+
+    fun testRepliesWithAndWithoutAQuote() {
+        showSample()
+        val root = ask("first prose", "Meaning?")
+        await { service.answer(root.id, JourneyStep("It means little.")) }
+
+        val quoting = await { service.reply(root.id, "How little?", QuestionIntent.ASK, "means little") }
+        val plain = await { service.reply(quoting.id, "And?", QuestionIntent.REQUEST) }
+
+        assertEquals(listOf(root.id, root.id), listOf(quoting.parentId, quoting.threadId))
+        assertEquals(SelectionKind.ANSWER to "means little", quoting.selection.kind to quoting.selection.text)
+        assertEquals(listOf(quoting.id, root.id, ""), listOf(plain.parentId, plain.threadId, plain.selection.text))
+        assertEquals(QuestionIntent.REQUEST, plain.intent)
+        assertEquals(3, service.feed!!.file.readLines().size)
+        // Still one thread and one line of it in the page.
+        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "waiting \u00b7 3" in page() }, 30)
+        assertEquals(1, panel.marks.size)
+    }
+
+    fun testQuotingOnTheQuestionsTabAndAnswersOfAJourneyThatIsNotShown() {
+        showSample()
+        val question = ask("first prose", "Meaning?")
+        val asked = service.journey!!.id
+        showSample("Other")
+        val tab = QuestionsPanel(project, testRootDisposable)
+        fun shown() = tab.view.pane.document.let { it.getText(0, it.length) }
+
+        await { service.answer(question.id, JourneyStep("It means little.")) }
+
+        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "It means little." in shown() }, 30)
+        assertTrue(shown(), "Sample, step 1" in shown())
+        val from = shown().indexOf("means little")
+        tab.view.pane.select(from, from + "means little".length)
+        val quote = tab.view.quote()!!
+        assertEquals(question.id to "means little", quote.inReplyTo to quote.text)
+        val reply = await { service.reply(quote.inReplyTo!!, "Why?", QuestionIntent.ASK, quote.text) }
+        assertEquals(asked, reply.journeyId)
+    }
+
+    fun testTheSameTextTwiceIsMarkedWhereItWasSelected() {
+        showSample()
+        val text = page()
+        val second = text.indexOf("row", text.indexOf("row 10"))
+        val from = text.indexOf("of the file", second)
+        panel.pane.select(from, from + "of the file".length)
+        val selection = panel.selection()!!
+        await { service.ask(selection, "Which one?") }
+        PlatformTestUtil.waitWithEventsDispatching("Not marked", { panel.marks.isNotEmpty() }, 30)
+        assertEquals(page().indexOf("of the file", page().indexOf("row 10")), panel.marks.single().range.first)
+    }
+
+    fun testNothingCanBeAskedOnTheLinesOfThreads() {
+        showSample()
+        ask("first prose", "Meaning?")
+        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "waiting" in page() }, 30)
+        assertNull(select("waiting"))
     }
 
     fun testRestoredJourneyKeepsItsQuestions() {
@@ -232,10 +298,10 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
         assertNull(questions[1].answer)
         // And in the view, after switching away and back.
         showSample("Other")
-        assertFalse(page(), "Waiting one?" in page())
+        assertTrue(panel.marks.isEmpty())
         await { service.reopen(restarted.journey!!.id!!) }
-        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "The reply text." in page() }, 30)
-        assertTrue(page(), "Waiting one?" in page())
+        PlatformTestUtil.waitWithEventsDispatching("Not marked", { panel.marks.size == 2 }, 30)
+        assertEquals(listOf(false, true), panel.marks.map { it.waiting })
     }
 
     fun testAJourneyAnswersAQuestion() {
@@ -248,7 +314,10 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
         assertEquals(asked, service.journey!!.parent!!.id)
         PlatformTestUtil.waitWithEventsDispatching("No way back", { "Answers a question about Sample" in page() }, 30)
         await { service.reopen(asked) }
-        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "Answered by the journey The flow" in page() }, 30)
+        val popup = ThreadPopup.open(project, question.id)
+        val thread = popup.view.pane.document
+        assertTrue("Answered by the journey The flow" in thread.getText(0, thread.length))
+        Disposer.dispose(popup.popup)
         assertEquals(result.journey_id, service.journey!!.questions.single().question.answerJourneyId)
     }
 
@@ -264,12 +333,14 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
     fun testCopyAsPromptPutsTheQuestionAndItsContextOnTheClipboard() {
         showSample()
         val question = ask("row 9 of", "Why nine?")
-        PlatformTestUtil.waitWithEventsDispatching("Not shown", { "Why nine?" in page() }, 30)
-        assertTrue(panel.pane.text, "journey://prompt/0/0" in panel.pane.text)
+        val popup = ThreadPopup.open(project, question.id)
+        val thread = popup.view.pane
+        assertTrue(thread.text, "journey://prompt/0/0" in thread.text)
 
-        panel.pane.fireHyperlinkUpdate(
-            HyperlinkEvent(panel.pane, HyperlinkEvent.EventType.ACTIVATED, null, "journey://prompt/0/0"),
+        thread.fireHyperlinkUpdate(
+            HyperlinkEvent(thread, HyperlinkEvent.EventType.ACTIVATED, null, "journey://prompt/0/0"),
         )
+        Disposer.dispose(popup.popup)
 
         val prompt = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor)!!
         for (part in listOf(question.id, question.journeyId!!, "step 1", "sample.txt:9", "row 9 of", "Why nine?")) {
@@ -277,11 +348,37 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
         }
     }
 
-    fun testAskPopupIsBuilt() {
-        val popup = AskPopup(project) { _, _ -> }
-        assertTrue(popup.input.isEditable)
+    fun testThreadPopupSendsTheFirstMessageAndThenReplies() {
+        showSample()
+        val selection = select("first prose")!!
+        val popup = ThreadPopup.ask(project, NewThread("Sample, step 1", "first prose") { text, intent ->
+            service.ask(selection, text, intent)
+        })
         assertEquals(listOf("Ask", "Request"), (0 until popup.intent.itemCount).map { popup.intent.getItemAt(it) })
+        assertFalse(popup.view.isVisible)
+
+        popup.input.text = "Meaning?"
+        popup.send()
+        PlatformTestUtil.waitWithEventsDispatching("Not sent", { popup.input.text.isEmpty() }, 30)
+        assertTrue(popup.view.isVisible)
+        val first = service.questions.single().question
+
+        popup.replyTo(first.id, "Meaning")
+        popup.input.text = "Of what?"
+        popup.send()
+        PlatformTestUtil.waitWithEventsDispatching("Not sent", { service.questions.size == 2 && popup.input.text.isEmpty() }, 30)
+        val reply = service.questions.last().question
+        assertEquals(listOf(first.id, "Meaning"), listOf(reply.parentId, reply.selection.text))
+        assertNull(popup.quote)
+
+        // What was typed and not sent is there again.
+        popup.input.text = "half a thought"
+        val again = ThreadPopup.open(project, first.id)
+        assertEquals("half a thought", again.input.text)
+        await(service.delete(first.journeyId!!))
+        assertFalse(again.view.messages.isNotEmpty() && service.questions.isNotEmpty())
         Disposer.dispose(popup.popup)
+        Disposer.dispose(again.popup)
     }
 
     fun testActionIsRegisteredWithAFreeShortcut() {

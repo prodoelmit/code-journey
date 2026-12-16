@@ -40,14 +40,17 @@ sealed interface Block {
     /** The way back from a journey that answers a question. */
     data class Parent(val href: String, val title: String) : Block
 
-    /** @param index 0-based among the journey's questions, @param answer what shows the answer */
-    data class Question(
-        val index: Int,
-        val view: QuestionView,
-        val answer: List<Block>,
-        /** Follow-ups in its thread, shown nested under it. */
-        val replies: List<Question> = emptyList(),
-    ) : Block
+    /** The line of the page per thread of a step; its text and replies are in the thread's popup. */
+    data class Threads(val step: Int, val items: List<ThreadMarker>) : Block
+
+    /** What tells the threads of the Questions tab apart. */
+    data class ThreadTitle(val index: Int, val heading: ThreadHeading) : Block
+
+    /** @param index 0-based among the messages of the page, @param answer what shows the answer */
+    data class Message(val index: Int, val view: QuestionView, val answer: List<Block>) : Block
+
+    /** @param index of the last message of the thread */
+    data class Reply(val index: Int) : Block
 
     data class LinkList(val links: List<Item>, val diffs: List<DiffItem>) : Block {
         data class Item(val href: String, val link: LinkView)
@@ -101,26 +104,43 @@ data class StepView(
     val fences: List<List<StyledLine>> = emptyList(),
 )
 
+/** A thread as the line under its step tells of it. @param quote empty for none */
+data class ThreadMarker(val quote: String, val waiting: Boolean, val messages: Int)
+
 /**
- * @param step 0-based step the question is under
- * @param location file and lines of selected code
- * @param locationStatus how well that code was found; null if there is nothing to open
+ * The heading of a thread on the Questions tab.
+ *
+ * @param place of a journey thread its journey and step, else the file and line
+ * @param openable whether [place] is a link
+ * @param journey whether [place] leads to a journey, else to the code
+ * @param touches for an editor thread, what journey step it lies in, as shown; null if it lies in none
+ */
+data class ThreadHeading(
+    val place: String,
+    val openable: Boolean,
+    val journey: Boolean,
+    val waiting: Boolean,
+    val touches: String? = null,
+)
+
+/** A thread to show: its messages oldest first, under [heading] if it has one. */
+data class ThreadModel(val messages: List<QuestionView>, val heading: ThreadHeading? = null)
+
+/**
+ * One message of a thread: the user's text and the agent's answer.
+ *
+ * @param selected the quoted text; empty for a reply that quotes nothing
  * @param answer null if pending or answered by a journey
  * @param replyTitle title of the journey that answers the question
- * @param touches for an editor question, what journey step it lies in, as shown; null if it lies in none
- * @param parent 0-based position among the shown questions of the question this one follows up; null for a root
+ * @param re start of the question this one replies to, if that is not the message before it
  * @param request whether the user asked for an action rather than an explanation
  */
 data class QuestionView(
-    val step: Int,
     val question: String,
     val selected: String,
     val answered: Boolean,
-    val location: String? = null,
-    val locationStatus: LinkStatus? = null,
     val answer: StepView? = null,
     val replyTitle: String? = null,
-    val touches: String? = null,
-    val parent: Int? = null,
+    val re: String? = null,
     val request: Boolean = false,
 )

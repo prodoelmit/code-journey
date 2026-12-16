@@ -4,6 +4,9 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
+import com.intellij.openapi.editor.markup.GutterIconRenderer
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.openapi.project.getProjectDataPath
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -24,7 +27,9 @@ import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.questions.SelectionKind
 import me.prodoelmit.codejourney.ui.EditorQuestion
+import me.prodoelmit.codejourney.ui.EditorThreadMarkers
 import me.prodoelmit.codejourney.ui.QuestionsPanel
+import me.prodoelmit.codejourney.ui.shownThreads
 import java.io.File
 import java.util.concurrent.Callable
 import javax.swing.event.HyperlinkEvent
@@ -62,7 +67,7 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         "The job did not finish", { job.isCompleted }, 30,
     )
 
-    private fun page(): String = panel.pane.document.let { it.getText(0, it.length) }
+    private fun page(): String = panel.view.pane.document.let { it.getText(0, it.length) }
 
     // Absolute, so that the sample file is found although it is not in the project.
     private fun selection(file: String = File(directory, "sample.txt").path, first: Int = 9, last: Int = 9) = QuestionSelection(
@@ -83,7 +88,7 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         assertTrue(line, "\"question_id\":\"${question.id}\"" in line)
         assertFalse(line, "Why" in line || "row" in line)
         PlatformTestUtil.waitWithEventsDispatching("Not shown", { "Why nine & <so>?" in page() }, 30)
-        assertTrue(page(), "pending" in page() && ":9" in page() && "Questions" in page())
+        assertTrue(page(), "pending" in page() && ":9" in page() && "waiting" in page())
     }
 
     fun testAnswerIsShownUnderTheQuestionWithItsLinks() {
@@ -102,11 +107,11 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         assertNull(report.journey_id)
         PlatformTestUtil.waitWithEventsDispatching("Not shown", { "It means row twenty." in page() }, 30)
         assertTrue(page(), "answered" in page() && "pending" !in page())
-        assertTrue(panel.pane.text, "journey://link/0/0" in panel.pane.text && "journey://code/0/0" in panel.pane.text)
+        assertTrue(panel.view.pane.text, "journey://link/0/0" in panel.view.pane.text && "journey://code/0/0" in panel.view.pane.text)
         // The answer's link opens like any other: the question's own answer, not a journey's.
         assertEquals(20, service.editorQuestions.single().answer!!.links.single().outcome.line)
-        panel.pane.fireHyperlinkUpdate(
-            HyperlinkEvent(panel.pane, HyperlinkEvent.EventType.ENTERED, null, "journey://link/0/0"),
+        panel.view.pane.fireHyperlinkUpdate(
+            HyperlinkEvent(panel.view.pane, HyperlinkEvent.EventType.ENTERED, null, "journey://link/0/0"),
         )
     }
 
@@ -177,6 +182,25 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         assertNull(EditorQuestion.of(project, myFixture.editor))
     }
 
+    fun testAnEditorThreadHasAGutterIconThatFollowsItsState() {
+        val file = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(directory, "sample.txt"))!!
+        VfsRootAccess.allowRootAccess(testRootDisposable, directory.path)
+        myFixture.configureFromExistingVirtualFile(file)
+        val markers = project.service<EditorThreadMarkers>()
+        fun icons() = myFixture.editor.markupModel.allHighlighters.filter { it.gutterIconRenderer != null }
+        fun tooltips() = icons().map { (it.gutterIconRenderer as GutterIconRenderer).tooltipText }
+
+        val question = ask("Why nine?")
+        PlatformTestUtil.waitWithEventsDispatching("No icon", { icons().isNotEmpty() }, 30)
+        assertEquals(listOf("Thread: waiting for the agent"), tooltips())
+        assertEquals(8, myFixture.editor.document.getLineNumber(icons().single().startOffset))
+
+        await { service.answer(question.id, JourneyStep("Because.")) }
+        PlatformTestUtil.waitWithEventsDispatching("Still waiting", { tooltips() == listOf("Thread: answered") }, 30)
+        Disposer.dispose(markers)
+        assertTrue(icons().isEmpty())
+    }
+
     fun testActionIsInTheEditorContextMenu() {
         val manager = ActionManager.getInstance()
         assertNotNull(manager.getAction("CodeJourney.AskAboutSelection"))
@@ -185,22 +209,20 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         assertTrue(ids.toString(), "CodeJourney.AskAboutSelection" in ids)
     }
 
-    fun testSelectingInAnAnswerOfTheQuestionsTabAsksAFollowUpUnderIt() {
+    fun testSelectingInAnAnswerOfTheQuestionsTabRepliesWithAQuote() {
         val question = ask("Why nine?")
         await { service.answer(question.id, JourneyStep("It is a pre-existing issue, out of scope.")) }
         PlatformTestUtil.waitWithEventsDispatching("Not shown", { "pre-existing" in page() }, 30)
 
         val text = "pre-existing issue"
         val start = page().indexOf(text)
-        panel.pane.select(start, start + text.length)
-        val picked = panel.selection()!!
+        panel.view.pane.select(start, start + text.length)
+        val picked = panel.view.quote()!!
         assertEquals(question.id, picked.inReplyTo)
         assertEquals(SelectionKind.ANSWER, picked.kind)
         assertEquals(text, picked.text)
 
-        val follow = await {
-            service.askEditor(picked, "Mark a TODO", null, QuestionIntent.REQUEST, picked.inReplyTo)
-        }
+        val follow = await { service.reply(picked.inReplyTo!!, "Mark a TODO", QuestionIntent.REQUEST, picked.text) }
         assertEquals(question.id, follow.parentId)
         assertEquals(question.id, follow.threadId)
         assertEquals(QuestionIntent.REQUEST, follow.intent)
@@ -208,14 +230,16 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         val line = service.feed.file.toFile().readLines().last()
         assertTrue(line, "\"parent_id\":\"${question.id}\"" in line && "\"thread_id\":\"${question.id}\"" in line)
         PlatformTestUtil.waitWithEventsDispatching("Not shown", { "Mark a TODO" in page() }, 30)
-        panel.pane.select(0, 0)
-        assertNull(panel.selection())
+        panel.view.pane.select(0, 0)
+        assertNull(panel.view.quote())
+        // One thread, both messages in it.
+        assertEquals(listOf(question.id, follow.id), shownThreads(service.editorQuestions).single().map { it.question.id })
     }
 
     fun testSelectionOutsideAnyQuestionAsksNothing() {
         ask("Why nine?")
         PlatformTestUtil.waitWithEventsDispatching("Not shown", { "Why nine?" in page() }, 30)
-        panel.pane.select(0, 2)
-        assertNull(panel.selection())
+        panel.view.pane.select(0, 2)
+        assertNull(panel.view.quote())
     }
 }

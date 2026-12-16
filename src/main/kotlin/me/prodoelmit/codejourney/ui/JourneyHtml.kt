@@ -14,7 +14,7 @@ enum class TargetKind(val segment: String) {
     DIFF("diff"),
     IMAGE("image"),
 
-    /** The code a question was asked about; for this and the next two the index counts questions. */
+    /** The code a thread is about; for this and the next two the index counts messages. */
     QUESTION("question"),
 
     /** Copies a question as a prompt. */
@@ -26,12 +26,21 @@ enum class TargetKind(val segment: String) {
     /** The journey whose question the shown one answers. */
     PARENT("parent"),
 
-    /** The journey an editor question touches; the index counts questions. */
+    /** The journey an editor question touches; the index counts messages. */
     TOUCHED("touched"),
+
+    /** Opens a thread of the journey page; the index counts the threads of the step. */
+    THREAD("thread"),
+
+    /** Replies in a thread; the index counts messages. */
+    RESPOND("respond"),
+
+    /** The journey a thread is in; the index counts messages. */
+    JOURNEY("journey"),
 }
 
 /**
- * @param step 0-based unit: a step, or after the steps the answer to a question; 0 for question targets
+ * @param step 0-based unit: a step, or in a thread the message whose answer holds the target; 0 for message targets
  * @param index 0-based among the step's targets of this [kind]
  */
 data class Target(val kind: TargetKind, val step: Int, val index: Int)
@@ -71,7 +80,10 @@ object JourneyHtml {
     private const val BROKEN_COLOR = "#DB5C5C"
     private const val DOUBTFUL_COLOR = "#C4841D"
 
-    /** How much of the selected text a question repeats. */
+    /** How much of the quote a marker line repeats. */
+    private const val MARKER_WIDTH = 40
+
+    /** How much of the selected text a message repeats. */
     private const val QUOTE_LINES = 6
     private const val QUOTE_WIDTH = 120
 
@@ -136,32 +148,28 @@ object JourneyHtml {
             TargetKind.CODE -> step.code.getOrNull(target.index)?.problems?.let(::describe)
             TargetKind.DIFF -> step.diffs.getOrNull(target.index)?.problems?.let(::describe)
             TargetKind.IMAGE -> step.images.getOrNull(target.index)?.problem?.let { describe(listOf(it)) }
-            TargetKind.QUESTION, TargetKind.PROMPT, TargetKind.REPLY, TargetKind.PARENT, TargetKind.TOUCHED -> null
+            TargetKind.QUESTION, TargetKind.PROMPT, TargetKind.REPLY, TargetKind.PARENT, TargetKind.TOUCHED,
+            TargetKind.THREAD, TargetKind.RESPOND, TargetKind.JOURNEY,
+            -> null
         }
     }
 
-    /** The page of the Questions tab: the questions asked in the editor with their answers; the answers are units 0.. */
-    fun renderQuestions(questions: List<QuestionView>): String = html(
-        buildList {
-            add(Block.Heading(2, "Questions"))
-            questions.forEachIndexed { index, question ->
-                if (question.parent !in questions.indices) add(thread(index, questions, 0))
-            }
-        },
-    )
-
     /**
-     * The question [index] with its follow-ups, nested. The answers are units numbered from [first]:
-     * the answer of question n is unit `first + n`.
+     * The page of a thread popup or of the Questions tab. The messages are numbered through all [threads], and
+     * the answer of message n is unit n.
      */
-    private fun thread(index: Int, questions: List<QuestionView>, first: Int): Block.Question {
-        val question = questions[index]
-        return Block.Question(
-            index,
-            question,
-            question.answer?.let { content(it, first + index) }.orEmpty(),
-            questions.indices.filter { questions[it].parent == index && it != index }.map { thread(it, questions, first) },
-        )
+    fun renderThreads(threads: List<ThreadModel>): String = html(threadBlocks(threads))
+
+    fun threadBlocks(threads: List<ThreadModel>): List<Block> = buildList {
+        var index = 0
+        for (thread in threads) {
+            if (thread.heading != null) add(Block.ThreadTitle(index, thread.heading))
+            for (view in thread.messages) {
+                add(Block.Message(index, view, view.answer?.let { content(it, index) }.orEmpty()))
+                index++
+            }
+            if (thread.messages.isNotEmpty()) add(Block.Reply(index - 1))
+        }
     }
 
     private fun describe(problems: List<Problem>): String? =
@@ -171,19 +179,22 @@ object JourneyHtml {
         status.replace('_', ' ').replaceFirstChar { it.uppercase() } +
             message.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
 
-    /** @param parent title of the journey whose question this one answers */
+    /**
+     * @param threads the markers of each step, by step index
+     * @param parent title of the journey whose question this one answers
+     */
     fun render(
         title: String,
         steps: List<StepView>,
-        questions: List<QuestionView> = emptyList(),
+        threads: Map<Int, List<ThreadMarker>> = emptyMap(),
         parent: String? = null,
-    ): String = html(blocks(title, steps, questions, parent))
+    ): String = html(blocks(title, steps, threads, parent))
 
-    /** Per step: heading, prose, code excerpts, inline diffs, links and the list of diffs, questions. */
+    /** Per step: heading, prose, code excerpts, inline diffs, links and the list of diffs, thread markers. */
     fun blocks(
         title: String,
         steps: List<StepView>,
-        questions: List<QuestionView> = emptyList(),
+        threads: Map<Int, List<ThreadMarker>> = emptyMap(),
         parent: String? = null,
     ): List<Block> = buildList {
         add(Block.Heading(2, title))
@@ -191,11 +202,7 @@ object JourneyHtml {
         steps.forEachIndexed { stepIndex, step ->
             add(Block.Heading(3, stepHeading(stepIndex + 1, step.title), stepIndex))
             addAll(content(step, stepIndex))
-            questions.forEachIndexed { index, question ->
-                // A follow-up is shown nested under the question it follows, which is under the same step.
-                if (question.step != stepIndex || question.parent in questions.indices) return@forEachIndexed
-                add(thread(index, questions, steps.size))
-            }
+            threads[stepIndex]?.takeIf { it.isNotEmpty() }?.let { add(Block.Threads(stepIndex, it)) }
         }
     }
 
@@ -281,50 +288,80 @@ object JourneyHtml {
                 append(escape(block.title)).append("</a></p>")
             }
 
-            is Block.Question -> appendQuestion(block)
+            is Block.Threads -> appendThreads(block)
+            is Block.ThreadTitle -> appendTitle(block)
+            is Block.Message -> appendMessage(block)
+            is Block.Reply -> {
+                append("<p><a href=\"").append(href(Target(TargetKind.RESPOND, 0, block.index))).append("\">Reply</a></p>")
+            }
         }
     }
 
     private fun elementId(href: String): String? = parseHref(href)?.let(PageSelection::blockId)
 
-    private fun StringBuilder.appendQuestion(block: Block.Question) {
+    private fun StringBuilder.appendThreads(block: Block.Threads) {
+        append("<div id=\"").append(PageSelection.threadsId(block.step)).append("\">")
+        block.items.forEachIndexed { index, item ->
+            append("<p><a href=\"").append(href(Target(TargetKind.THREAD, block.step, index))).append("\">")
+            append("&#128172; ")
+            val quote = item.quote.trim().replace(Regex("\\s+"), " ")
+            if (quote.isNotEmpty()) {
+                append("&laquo;").append(escape(quote.take(MARKER_WIDTH)))
+                if (quote.length > MARKER_WIDTH) append("&hellip;")
+                append("&raquo; &middot; ")
+            }
+            append(if (item.waiting) "waiting" else "answered")
+            append(" &middot; ").append(item.messages).append("</a></p>")
+        }
+        append("</div>")
+    }
+
+    private fun StringBuilder.appendTitle(block: Block.ThreadTitle) {
+        val heading = block.heading
+        fun link(kind: TargetKind, text: String) {
+            append("<a href=\"").append(href(Target(kind, 0, block.index))).append("\">").append(escape(text)).append("</a>")
+        }
+        append("<h3>")
+        when {
+            !heading.openable -> append(escape(heading.place))
+            heading.journey -> link(TargetKind.JOURNEY, heading.place)
+            else -> link(TargetKind.QUESTION, heading.place)
+        }
+        append("</h3><p><i>").append(if (heading.waiting) "waiting" else "answered").append("</i>")
+        if (heading.touches != null) {
+            append(" &middot; ")
+            link(TargetKind.TOUCHED, heading.touches)
+        }
+        append("</p>")
+    }
+
+    private fun StringBuilder.appendMessage(block: Block.Message) {
         val view = block.view
         fun href(kind: TargetKind) = href(Target(kind, 0, block.index))
         fun lines(text: String) = escape(text).replace("\n", "<br>")
         append("<div id=\"").append(PageSelection.questionId(block.index)).append("\">")
-        val label = when {
-            view.request -> "Request"
-            view.parent != null -> "Follow-up"
-            else -> "Question"
-        }
-        append("<p><b>").append(label).append("</b> &middot; <i>").append(if (view.answered) "answered" else "pending").append("</i>")
-        if (view.location != null) {
-            append(" &middot; ")
-            val status = view.locationStatus
-            if (status == null) {
-                append("<code>").append(escape(view.location)).append("</code>")
-            } else {
-                append("<a href=\"").append(href(TargetKind.QUESTION)).append("\">")
-                append(mark(escape(view.location), status)).append("</a>")
-            }
-        }
-        if (view.touches != null) {
-            append(" &middot; <a href=\"").append(href(TargetKind.TOUCHED)).append("\">")
-            append(escape(view.touches)).append("</a>")
-        }
+        append("<p><b>You</b>")
+        if (view.request) append(" &middot; <b>Request</b>")
+        append(" &middot; <i>").append(if (view.answered) "answered" else "pending").append("</i>")
+        if (view.re != null) append(" &middot; re: <i>").append(escape(view.re)).append("</i>")
         append(" &middot; <a href=\"").append(href(TargetKind.PROMPT)).append("\">Copy as prompt</a></p>")
-        val quoted = view.selected.split('\n')
-        val quote = quoted.take(QUOTE_LINES).joinToString("\n") { it.take(QUOTE_WIDTH) }
-        append("<blockquote><i>").append(lines(quote))
-        if (quote != view.selected) append("&hellip;")
-        append("</i></blockquote>")
-        append("<p><b>").append(lines(view.question)).append("</b></p>")
+        if (view.selected.isNotBlank()) {
+            val quote = view.selected.split('\n').take(QUOTE_LINES).joinToString("\n") { it.take(QUOTE_WIDTH) }
+            append("<blockquote><i>").append(lines(quote))
+            if (quote != view.selected) append("&hellip;")
+            append("</i></blockquote>")
+        }
+        append("<p>").append(lines(view.question)).append("</p>")
         when {
             !view.answered -> append(
                 "<p><i>Waiting for the agent. If it does not react, tell it &quot;check questions&quot;.</i></p>",
             )
 
-            view.answer != null -> block.answer.forEach { appendBlock(it) }
+            view.answer != null -> {
+                append("<p><b>Agent</b></p>")
+                block.answer.forEach { appendBlock(it) }
+            }
+
             view.replyTitle != null -> {
                 append("<p>Answered by the journey <a href=\"").append(href(TargetKind.REPLY)).append("\">")
                 append(escape(view.replyTitle)).append("</a></p>")
@@ -333,12 +370,6 @@ object JourneyHtml {
             else -> append("<p><i>Answered by a journey that is not in the history any more.</i></p>")
         }
         append("</div>")
-        // Outside the question's own element, so that a selection in a reply is about the reply, not its parent.
-        if (block.replies.isNotEmpty()) {
-            append("<blockquote>")
-            block.replies.forEach { appendQuestion(it) }
-            append("</blockquote>")
-        }
     }
 
     fun escape(s: String): String = s

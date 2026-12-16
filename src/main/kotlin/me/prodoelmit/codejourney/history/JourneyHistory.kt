@@ -11,6 +11,7 @@ import me.prodoelmit.codejourney.questions.QuestionException
 import me.prodoelmit.codejourney.questions.QuestionIntent
 import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.QuestionStatus
+import me.prodoelmit.codejourney.questions.QuestionThread
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -212,7 +213,7 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
         val id = "q-${askedAt.toString(36)}-${UUID.randomUUID().toString().take(6)}"
         val question = Question(
             id, journeyId, step, selection, text, askedAt,
-            parentId = parent?.id, threadId = parent?.let { it.threadId ?: it.id }, intent = intent,
+            parentId = parent?.id, threadId = parent?.let { threadOf(it, older) }, intent = intent,
         )
         writeQuestions(journeyId, older + question)
         return question
@@ -235,16 +236,23 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
         val id = "q-${askedAt.toString(36)}-${UUID.randomUUID().toString().take(6)}"
         val question = Question(
             id, null, 0, selection, text, askedAt,
-            parentId = parent?.id, threadId = parent?.let { it.threadId ?: it.id }, intent = intent,
+            parentId = parent?.id, threadId = parent?.let { threadOf(it, older) }, intent = intent,
         )
         var kept = older + question
         while (kept.size > EDITOR_LIMIT) {
-            val dropped = kept.firstOrNull { it.status == QuestionStatus.ANSWERED } ?: kept.first()
-            kept = kept - dropped
+            // Whole threads go, fully answered ones first; never the one just asked in.
+            val others = QuestionThread.of(kept).filter { thread -> thread.messages.none { it.id == question.id } }
+            val dropped = others.firstOrNull { !it.waiting } ?: others.firstOrNull() ?: break
+            val ids = dropped.messages.mapTo(HashSet()) { it.id }
+            kept = kept.filterNot { it.id in ids }
         }
         writeEditor(kept)
         return question
     }
+
+    private fun threadOf(question: Question, questions: List<Question>): String =
+        QuestionThread.of(questions).firstOrNull { thread -> thread.messages.any { it.id == question.id } }?.id
+            ?: question.id
 
     /** The question [id] that a follow-up in [journeyId] (null: the editor) may be asked under. */
     private fun parentOf(id: String, journeyId: String?): Question {
