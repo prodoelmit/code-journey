@@ -162,7 +162,7 @@ object JourneyHtml {
     }
 
     /**
-     * The page of a thread popup or of the Questions tab. The messages are numbered through all [threads], and
+     * The page of a thread popup. The messages are numbered through all [threads], and
      * the answer of message n is unit n.
      *
      * @param nonce goes into the Approve links, to tell them from links of the answers

@@ -21,8 +21,12 @@ kept; a message being sent is not offered again, and comes back as unsent only i
 *Reply with Quote* (same menu and shortcut). A reply is a follow-up with `parent_id` and `thread_id` (the thread's
 first question). *Copy as prompt* puts a message and its thread on the clipboard for an agent that is not listening.
 
+**Questions about the project.** The field at the top of the *Questions* tab asks a question tied to no code and
+no journey: type and press Enter. *New Code Journey Question* (`Ctrl+Alt+Shift+K`, `⌘⌥⇧K` with the macOS keymap;
+also in the *Tools* menu) opens the tab with the cursor in that field. It becomes an ordinary thread.
+
 **Proposals.** An agent that wants a go-ahead for a change answers with `proposal=true`: all diffs of the answer are
-shown inline with one **Approve** button under them, in the popup and on the *Questions* tab. Asking for changes is a
+shown inline with one **Approve** button under them, in the thread popup. Asking for changes is a
 reply. A click adds an approval message to the thread, which the agent gets like any other with `approves` set; the
 IDE writes no files. A newer proposal in the same thread replaces the older one.
 
@@ -30,9 +34,10 @@ The same action is in the **code editor's** context menu, with the same shortcut
 text, else the caret line. Such a question belongs to no journey; its thread opens in the same popup and an icon
 in the gutter reopens it.
 
-The tool window's *Questions* tab lists all threads, of journeys and of the editor, newest activity first, with
-their state; reply there too. If an editor thread's lines lie in a link or excerpt of the journey shown when it
-was started, its entry says which journey and step.
+Below the field, the *Questions* tab lists all threads, newest activity first, one line each: the first message,
+cut off, and a mark for waiting, answered or a proposal to approve. A click or Enter on a row (Down moves from the
+field to the list) opens the thread's popup, headed with links to its place or journey. If an editor thread's lines
+lie in a link or excerpt of the journey shown when it was started, the heading says which journey and step.
 
 Questions are saved with the history, in `<journey id>.questions.json` beside the journey, and are deleted
 with it; editor questions are in `editor.questions.json` (the newest 200; whole threads are dropped, answered
@@ -46,7 +51,8 @@ ones first). Exported files do not contain them.
   touches_step, answer, answer_journey_id, parent_id, thread_id, intent, parent_question, parent_answer, quote,
   place, thread, approves`; what does not apply is null. `approves` is `{question_id, diffs}` when the message is a
   click on Approve. `quote` is what a reply quotes, `place` the selection the thread is
-  about, `thread` all its messages. `kind` is `journey` or `editor`; an
+  about, `thread` all its messages. `kind` is `journey`, `editor` or `project`; a
+  `project` question has no journey, file or selected text; an
   editor question has `journey_id`, `journey_title` and `step` null and `file` relative to `project_path`. The
   agent passes `project_path` as `projectPath` to the IDE's other tools when reading code. The IDE's MCP server
   resolves a project before **every** tool call, so `get_questions`, `answer_question` and `subscribe_questions`
@@ -91,7 +97,7 @@ This repo is a Claude Code marketplace. The plugin in [`claude-plugin/`](claude-
 from session start to its end (a plugin monitor, interactive sessions only), whatever the working directory,
 and carries the [skill](claude-plugin/skills/code-journey/SKILL.md) that tells Claude how to answer. Start
 Claude Code anywhere: the questions of all projects arrive, and `get_questions(claim=true)` gives each to one
-session only. After updating, check that the plugin shows version 0.10.0 (the version is bumped with every change,
+session only. After updating, check that the plugin shows version 0.11.0 (the version is bumped with every change,
 or Claude Code keeps the cached copy):
 
 ```sh

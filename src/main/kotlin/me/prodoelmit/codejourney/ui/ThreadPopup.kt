@@ -76,6 +76,8 @@ internal class ThreadPopup private constructor(
     private val project: Project,
     private var anchor: String?,
     private val start: NewThread?,
+    /** Whether the thread has a heading with links to its place and journey, as when opened from the list. */
+    private val headed: Boolean = false,
 ) {
     private val service = project.service<JourneyService>()
     private val popups = project.service<ThreadPopups>()
@@ -83,7 +85,7 @@ internal class ThreadPopup private constructor(
     /** A new thread's draft is kept by its place, then as any other by the thread, whichever message opened it. */
     private var draftKey: String = anchor?.let(::threadId) ?: start?.let { "${it.place}\n${it.quote}" }.orEmpty()
 
-    val view = ThreadView(project, disposable, followBottom = true) { message, quote, _ ->
+    val view = ThreadView(project, disposable) { message, quote ->
         replyTo(message.question.id, quote)
     }
 
@@ -295,7 +297,7 @@ internal class ThreadPopup private constructor(
             val head = thread.first()
             header.text = headerText(placeOf(head), head.question.selection.text)
             view.isVisible = true
-            view.show(listOf(thread to null))
+            view.show(listOf(thread to if (headed) headingOf(thread, service.entries) else null))
         }
         content.revalidate()
     }
@@ -336,11 +338,11 @@ internal class ThreadPopup private constructor(
         }
 
         /** A popup for the thread of the message [id]; the caller shows it. */
-        fun open(project: Project, id: String): ThreadPopup {
+        fun open(project: Project, id: String, headed: Boolean = false): ThreadPopup {
             val popups = project.service<ThreadPopups>()
             // Closed first, so that its draft is there for the new one.
             popups.current?.close()
-            return ThreadPopup(project, id, null).also(popups::replace)
+            return ThreadPopup(project, id, null, headed).also(popups::replace)
         }
     }
 }

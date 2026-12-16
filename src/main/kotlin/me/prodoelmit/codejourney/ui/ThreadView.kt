@@ -12,21 +12,21 @@ import com.intellij.openapi.ui.MessageType
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.PopupHandler
-import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.ExtendableHTMLViewFactory
 import com.intellij.util.ui.JBUI
 import me.prodoelmit.codejourney.JourneyService
 import me.prodoelmit.codejourney.ShownQuestion
+import me.prodoelmit.codejourney.history.JourneySummary
 import me.prodoelmit.codejourney.questions.QuestionIntent
 import me.prodoelmit.codejourney.questions.QuestionPrompt
 import me.prodoelmit.codejourney.questions.QuestionSelection
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.questions.QuestionThread
+import me.prodoelmit.codejourney.questions.SelectionKind
 import me.prodoelmit.codejourney.questions.effectiveParent
 import me.prodoelmit.codejourney.questions.proposalState
 import java.awt.BorderLayout
-import java.awt.Point
 import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseEvent
 import javax.swing.JPanel
@@ -49,9 +49,26 @@ internal fun isWaiting(thread: List<ShownQuestion>): Boolean = thread.any { it.q
 internal fun placeOf(head: ShownQuestion): String {
     val question = head.question
     if (question.journeyId != null) return "${head.journeyTitle ?: "Journey"}, step ${question.step}"
+    if (question.selection.kind == SelectionKind.PROJECT) return "Project"
     val file = question.selection.file ?: return "Editor"
     val line = head.target?.outcome?.line ?: question.selection.startLine
     return file.substringAfterLast('/') + line?.let { ":$it" }.orEmpty()
+}
+
+internal fun headingOf(thread: List<ShownQuestion>, entries: List<JourneySummary>): ThreadHeading {
+    val head = thread.first()
+    val journey = head.question.journeyId != null
+    val selection = head.question.selection
+    return ThreadHeading(
+        place = placeOf(head),
+        openable = journey || head.target != null,
+        journey = journey,
+        waiting = isWaiting(thread),
+        touches = selection.touchesJourney?.let { id ->
+            val title = entries.firstOrNull { it.id == id }?.title
+            if (title == null) null else "touches \"$title\", step ${selection.touchesStep ?: 1}"
+        },
+    )
 }
 
 private const val RE_WIDTH = 60
@@ -80,17 +97,17 @@ internal fun messageViews(thread: List<ShownQuestion>): List<QuestionView> = thr
 }
 
 /**
- * Threads as one page: the content of a thread popup and of the Questions tab. Selecting text of a message and
+ * Threads as one page: the content of a thread popup. Selecting text of a message and
  * [replyWithQuote] quotes it.
  *
- * @param followBottom whether the view stays at the newest message while it is scrolled there
- * @param onReply replies to a message, quoting the text if not null, at the point if known
+ * The view stays at the newest message while it is scrolled there.
+ *
+ * @param onReply replies to a message, quoting the text if not null
  */
 internal class ThreadView(
     private val project: Project,
     parent: Disposable,
-    private val followBottom: Boolean,
-    private val onReply: (ShownQuestion, String?, RelativePoint?) -> Unit,
+    private val onReply: (ShownQuestion, String?) -> Unit,
 ) : JPanel(BorderLayout()), UiDataProvider {
     private val service = project.service<JourneyService>()
     val pane = JourneyPane.create {
@@ -117,7 +134,7 @@ internal class ThreadView(
         pane.addHyperlinkListener { event ->
             val href = event.description ?: return@addHyperlinkListener
             when (event.eventType) {
-                HyperlinkEvent.EventType.ACTIVATED -> follow(href, (event.inputEvent as? MouseEvent)?.let(::RelativePoint))
+                HyperlinkEvent.EventType.ACTIVATED -> follow(href)
                 HyperlinkEvent.EventType.ENTERED -> pane.toolTipText = tooltip(href)
                 else -> pane.toolTipText = null
             }
@@ -136,13 +153,12 @@ internal class ThreadView(
         if (rendered == html) return
         val bar = scrollPane.verticalScrollBar
         val first = html == null
-        val atBottom = followBottom && (first || bar.value + bar.visibleAmount >= bar.maximum - JBUI.scale(4))
+        val atBottom = first || bar.value + bar.visibleAmount >= bar.maximum - JBUI.scale(4)
         val position = bar.value
         html = rendered
         pane.toolTipText = null
         pane.text = rendered
-        if (first && !followBottom) pane.caretPosition = 0
-        else SwingUtilities.invokeLater { bar.value = if (atBottom) bar.maximum else position }
+        SwingUtilities.invokeLater { bar.value = if (atBottom) bar.maximum else position }
     }
 
     /** What the selected text quotes; null if it is not text of a message. */
@@ -156,13 +172,12 @@ internal class ThreadView(
     fun replyWithQuote() {
         val quote = quote() ?: return
         val message = messages.firstOrNull { it.question.id == quote.inReplyTo } ?: return
-        val end = pane.modelToView2D(pane.selectionEnd)?.bounds
-        onReply(message, quote.text, end?.let { RelativePoint(pane, Point(it.x, it.y + it.height)) })
+        onReply(message, quote.text)
     }
 
     private fun tooltip(href: String): String? = JourneyHtml.tooltip(href, emptyList(), views)
 
-    private fun follow(href: String, at: RelativePoint?) {
+    private fun follow(href: String) {
         val target = JourneyHtml.parseHref(href)
         if (target != null) {
             val perMessage = target.kind !in ANSWER_TARGETS
@@ -181,7 +196,7 @@ internal class ThreadView(
                 TargetKind.REPLY -> openJourney(question.answerJourneyId)
                 TargetKind.TOUCHED -> openJourney(question.selection.touchesJourney)
                 TargetKind.JOURNEY -> openJourney(question.journeyId)
-                TargetKind.RESPOND -> onReply(message, null, at)
+                TargetKind.RESPOND -> onReply(message, null)
                 TargetKind.APPROVE -> if (target.step == nonce) approve(question.id)
                 TargetKind.PARENT, TargetKind.THREAD -> Unit
             }

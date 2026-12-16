@@ -6,7 +6,8 @@ description: Show a code walkthrough in the IDE's Code Journey tool window and a
 # Code Journey questions
 
 The user can select text in a journey, or code in an editor, and ask about it. Each place asked about holds a **message
-thread**, shown in a popup there and in the *Questions* tab; the user replies in it, quoting or not. The IDE saves each
+thread**, shown in a popup there, which the list in the *Questions* tab also opens; the user replies in it, quoting or not. That
+tab also takes questions **about the project**, tied to no code. The IDE saves each
 message as a question and appends one line to
 the *question feed*, which is **one global file for all projects**. You follow it, claim the questions with
 `get_questions(claim=true)` and answer them with `answer_question`. These are tools of the IDE's MCP server,
@@ -45,8 +46,9 @@ Without a subscription you hear everything.
 {"v":3,"question_id":"q-…","project":"/Users/me/M/MuseScore","kind":"editor","journey_id":null,"step":null,"asked_at":"2026-12-01T10:16:02.456Z","parent_id":null,"thread_id":null,"intent":"ask"}
 ```
 
-`kind` `editor`: the user asked about code in a file in the editor (right-click, *Ask About Selection*, or its
-shortcut; without a selection the caret line). Such a question belongs to **no journey**.
+In a feed line `kind` `editor` means the question belongs to **no journey**: the user asked about code in a file
+in the editor (right-click, *Ask About Selection*, or its shortcut; without a selection the caret line), or typed a
+question about the project in the *Questions* tab. `get_questions` tells which: its `kind` is `editor` or `project`.
 
 `parent_id` and `thread_id` are set on a **reply** in a thread; `thread_id` is the thread's first question, so a line
 with them is a reply: read `thread`, `quote` and `place` before answering (see below). `intent` is
@@ -94,6 +96,9 @@ Several sessions may follow the feed; the claim makes sure only one answers.
    `step_text` is empty): answer it from `file` (relative to `project_path`), `start_line`–`end_line`,
    `selected_text` and `language`. If `touches_journey_id` is set, the lines lie in a link or excerpt of
    that journey's step `touches_step`; it is context, not required reading.
+   A question with `kind: "project"` has **no file, no journey and no selected text**: answer it from the code
+   of the project at `project_path`. The user may be in a live interview: answer quickly and briefly. Link paths,
+   `code` and `diffs` are relative to `project_path`.
 3. Answer with `answer_question(id, markdown, links?, code?, diffs?, projectPath)`. Like every IDE MCP tool,
    `get_questions` and `answer_question` need a `projectPath` (the IDE resolves a project before the tool runs
    and fails with "Unable to determine the target project" without one): pass the feed line's `project`, or any

@@ -16,6 +16,9 @@ enum class SelectionKind {
 
     /** Text of a file in the code editor; the question belongs to no journey. */
     @SerialName("editor") EDITOR,
+
+    /** Nothing: typed in the Questions tab, about the project as a whole, with no file and no journey. */
+    @SerialName("project") PROJECT,
 }
 
 /**

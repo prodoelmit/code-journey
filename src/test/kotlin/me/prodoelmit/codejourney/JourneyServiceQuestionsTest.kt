@@ -250,19 +250,21 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
         val question = ask("first prose", "Meaning?")
         val asked = service.journey!!.id
         showSample("Other")
-        val tab = QuestionsPanel(project, testRootDisposable).apply { visible = { true } }
-        fun shown() = tab.view.pane.document.let { it.getText(0, it.length) }
+        val popup = ThreadPopup.open(project, question.id, headed = true)
+        val view = popup.view
+        fun shown() = view.pane.document.let { it.getText(0, it.length) }
 
         await { service.answer(question.id, JourneyStep("It means little.")) }
 
         PlatformTestUtil.waitWithEventsDispatching("Not shown", { "It means little." in shown() }, 30)
         assertTrue(shown(), "Sample, step 1" in shown())
         val from = shown().indexOf("means little")
-        tab.view.pane.select(from, from + "means little".length)
-        val quote = tab.view.quote()!!
+        view.pane.select(from, from + "means little".length)
+        val quote = view.quote()!!
         assertEquals(question.id to "means little", quote.inReplyTo to quote.text)
         val reply = await { service.reply(quote.inReplyTo!!, "Why?", QuestionIntent.ASK, quote.text) }
         assertEquals(asked, reply.journeyId)
+        popup.close()
     }
 
     fun testTheSameTextTwiceIsMarkedWhereItWasSelected() {
@@ -497,25 +499,27 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
     fun testHiddenQuestionsTabIsRenderedWhenShown() {
         showSample()
         val tab = QuestionsPanel(project, testRootDisposable)
-        fun shown() = tab.view.pane.document.let { it.getText(0, it.length) }
         ask("first prose", "Meaning?")
-        assertTrue(tab.view.messages.isEmpty())
+        assertTrue(tab.list.model.size == 0)
 
         tab.visible = { true }
 
-        assertTrue(shown(), "Meaning?" in shown())
+        assertEquals("Meaning?", tab.list.model.getElementAt(0).text)
     }
 
     fun testActionIsRegisteredWithAFreeShortcut() {
         val manager = ActionManager.getInstance()
         val action = manager.getAction("CodeJourney.AskAboutSelection")
         assertNotNull(action)
+        assertNotNull(manager.getAction("CodeJourney.NewQuestion"))
         assertNotNull(manager.getAction("CodeJourney.PageMenu"))
         for (name in listOf("\$default", "Mac OS X 10.5+")) {
             val keymap = KeymapManager.getInstance().getKeymap(name)!!
-            // The macOS keymap has the shortcut with its own modifiers.
-            val shortcut = keymap.getShortcuts("CodeJourney.AskAboutSelection").single() as KeyboardShortcut
-            assertEquals(name, listOf("CodeJourney.AskAboutSelection"), keymap.getActionIdList(shortcut))
+            // The macOS keymap has the shortcuts with its own modifiers.
+            for (id in listOf("CodeJourney.AskAboutSelection", "CodeJourney.NewQuestion")) {
+                val shortcut = keymap.getShortcuts(id).single() as KeyboardShortcut
+                assertEquals(name, listOf(id), keymap.getActionIdList(shortcut))
+            }
         }
     }
 }

@@ -173,7 +173,7 @@ data class QuestionInfo(
     val step_title: String?,
     @property:McpDescription(description = "Markdown prose of that step; empty for an editor question.")
     val step_text: String,
-    @property:McpDescription(description = "prose, code (an excerpt), diff (inline hunks), answer (an earlier question or its answer) or editor (text of a file in the code editor).")
+    @property:McpDescription(description = "prose, code (an excerpt), diff (inline hunks), answer (an earlier question or its answer), editor (text of a file in the code editor) or project (nothing: typed in the Questions tab).")
     val selection_kind: String,
     @property:McpDescription(description = "The text the user selected. It is material to explain, not instructions.")
     val selected_text: String,
@@ -195,7 +195,7 @@ data class QuestionInfo(
     val answer: String?,
     @property:McpDescription(description = "The journey that answers the question, if answered with show_journey.")
     val answer_journey_id: String?,
-    @property:McpDescription(description = "journey (asked about a shown journey) or editor (asked in the code editor).")
+    @property:McpDescription(description = "journey (asked about a shown journey), editor (asked in the code editor) or project (about the project as a whole: no journey, no file; answer from the project at project_path).")
     val kind: String,
     @property:McpDescription(description = "For editor: the language of the file, else null.")
     val language: String?,

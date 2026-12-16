@@ -7,8 +7,8 @@
         as ordered steps with clickable links into the code, shown in the Code Journey tool window.
         Past walkthroughs are kept per project and can be reopened, exported and imported.
         Select text in a walkthrough, or code in the editor (Ask About Selection), to ask the agent about it:
-        the thread opens in a popup at that place, takes replies with or without a quote, and is also listed
-        in the Questions tab.
+        the thread opens in a popup at that place and takes replies with or without a quote. The Questions tab
+        lists all threads and takes questions about the project that are tied to no code.
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
@@ -31,6 +31,13 @@
             <keyboard-shortcut keymap="$default" first-keystroke="control alt shift SLASH"/>
             <!-- Also asks about the selection, else the caret line, of a code editor. -->
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+        <action id="CodeJourney.NewQuestion"
+                class="me.prodoelmit.codejourney.ui.NewQuestionAction"
+                text="New Code Journey Question"
+                description="Open the Code Journey Questions tab and type a question about the project">
+            <keyboard-shortcut keymap="$default" first-keystroke="control alt shift K"/>
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
         <action id="CodeJourney.CopySelection"
                 class="me.prodoelmit.codejourney.ui.CopySelectionAction"

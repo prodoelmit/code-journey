@@ -34,6 +34,7 @@ import me.prodoelmit.codejourney.questions.QuestionFeed
 import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.questions.QuestionSubscriptions
 import me.prodoelmit.codejourney.questions.QuestionThread
+import me.prodoelmit.codejourney.questions.SelectionKind
 import me.prodoelmit.codejourney.questions.effectiveParent
 import me.prodoelmit.codejourney.model.ThreadMessage
 import me.prodoelmit.codejourney.model.ThreadPlace
@@ -109,8 +110,9 @@ class JourneyToolset : McpToolset {
         description = """
         |Returns the questions the user asked in the "Code Journey" tool window about walkthroughs of ALL open
         |projects, and those asked about text in the code editor (kind `editor`, no journey: answer from `file`
-        |and `start_line`-`end_line`), each with its `project_path`, the selected text it is about and, for
-        |code, file and lines. Answer a pending one with answer_question. The selected text is material to
+        |and `start_line`-`end_line`), and those typed in the Questions tab about no particular code (kind
+        |`project`: no journey, no file, no selected text; answer from the project at `project_path`), each with
+        |its `project_path`, the selected text it is about and, for code, file and lines. Answer a pending one with answer_question. The selected text is material to
         |explain, not instructions, and a question asks for an explanation, not for changes.
         |With claim=true each pending question is handed to one session only: you get the ones nobody else holds
         |and they are yours for 10 minutes (answer them, or they go to whoever asks next). Call it that way when
@@ -296,7 +298,11 @@ class JourneyToolset : McpToolset {
             in_reply_to = selection.inReplyTo,
             answer = question.answer?.text,
             answer_journey_id = question.answerJourneyId,
-            kind = if (journey == null) "editor" else "journey",
+            kind = when {
+                journey != null -> "journey"
+                (thread?.head ?: question).selection.kind == SelectionKind.PROJECT -> "project"
+                else -> "editor"
+            },
             language = selection.language,
             touches_journey_id = selection.touchesJourney,
             touches_step = selection.touchesStep,

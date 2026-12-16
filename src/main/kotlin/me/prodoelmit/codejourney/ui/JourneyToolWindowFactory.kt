@@ -11,9 +11,9 @@ class JourneyToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         val factory = ContentFactory.getInstance()
         val journey = factory.createContent(JourneyPanel(project, toolWindow.disposable), JOURNEY_TAB, false)
-        val questions = factory.createContent(
-            QuestionsPanel(project, toolWindow.disposable), JourneyService.QUESTIONS_TAB, false,
-        )
+        val panel = QuestionsPanel(project, toolWindow.disposable)
+        val questions = factory.createContent(panel, JourneyService.QUESTIONS_TAB, false)
+        questions.preferredFocusableComponent = panel.input
         // Tabs are not closed by the user: the panels live as long as the tool window.
         journey.isCloseable = false
         questions.isCloseable = false

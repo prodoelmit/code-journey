@@ -28,18 +28,20 @@ import me.prodoelmit.codejourney.questions.QuestionStatus
 import me.prodoelmit.codejourney.questions.SelectionKind
 import me.prodoelmit.codejourney.ui.EditorQuestion
 import me.prodoelmit.codejourney.ui.EditorThreadMarkers
-import me.prodoelmit.codejourney.ui.QuestionsPanel
+import me.prodoelmit.codejourney.ui.ThreadView
+import me.prodoelmit.codejourney.ui.headingOf
 import me.prodoelmit.codejourney.ui.shownThreads
 import java.io.File
 import java.util.concurrent.Callable
 import javax.swing.event.HyperlinkEvent
 
-/** Questions asked about code in the editor: saved, shown in the Questions tab, answered and kept across restarts. */
+/** Questions asked about code in the editor: saved, shown in their threads, answered and kept across restarts. */
 class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
     private lateinit var directory: File
     private val scopes = mutableListOf<CoroutineScope>()
     private val service get() = project.service<JourneyService>()
-    private lateinit var panel: QuestionsPanel
+    /** All threads on one page, headed as a popup opened from the list heads its own. */
+    private lateinit var view: ThreadView
 
     override fun setUp() {
         super.setUp()
@@ -47,7 +49,10 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         service.feed.file.toFile().delete()
         directory = FileUtil.createTempDirectory("journey", null)
         File(directory, "sample.txt").writeText((1..30).joinToString("") { "row $it of the file\n" })
-        panel = QuestionsPanel(project, testRootDisposable).apply { visible = { true } }
+        view = ThreadView(project, testRootDisposable) { _, _ -> }
+        service.addListener(testRootDisposable) {
+            view.show(shownThreads(service.questions).map { it to headingOf(it, service.entries) })
+        }
     }
 
     override fun tearDown() {
@@ -67,7 +72,7 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         "The job did not finish", { job.isCompleted }, 30,
     )
 
-    private fun page(): String = panel.view.pane.document.let { it.getText(0, it.length) }
+    private fun page(): String = view.pane.document.let { it.getText(0, it.length) }
 
     // Absolute, so that the sample file is found although it is not in the project.
     private fun selection(file: String = File(directory, "sample.txt").path, first: Int = 9, last: Int = 9) = QuestionSelection(
@@ -107,11 +112,11 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         assertNull(report.journey_id)
         PlatformTestUtil.waitWithEventsDispatching("Not shown", { "It means row twenty." in page() }, 30)
         assertTrue(page(), "answered" in page() && "pending" !in page())
-        assertTrue(panel.view.pane.text, "journey://link/0/0" in panel.view.pane.text && "journey://code/0/0" in panel.view.pane.text)
+        assertTrue(view.pane.text, "journey://link/0/0" in view.pane.text && "journey://code/0/0" in view.pane.text)
         // The answer's link opens like any other: the question's own answer, not a journey's.
         assertEquals(20, service.editorQuestions.single().answer!!.links.single().outcome.line)
-        panel.view.pane.fireHyperlinkUpdate(
-            HyperlinkEvent(panel.view.pane, HyperlinkEvent.EventType.ENTERED, null, "journey://link/0/0"),
+        view.pane.fireHyperlinkUpdate(
+            HyperlinkEvent(view.pane, HyperlinkEvent.EventType.ENTERED, null, "journey://link/0/0"),
         )
     }
 
@@ -209,15 +214,15 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         assertTrue(ids.toString(), "CodeJourney.AskAboutSelection" in ids)
     }
 
-    fun testSelectingInAnAnswerOfTheQuestionsTabRepliesWithAQuote() {
+    fun testSelectingInAnAnswerRepliesWithAQuote() {
         val question = ask("Why nine?")
         await { service.answer(question.id, JourneyStep("It is a pre-existing issue, out of scope.")) }
         PlatformTestUtil.waitWithEventsDispatching("Not shown", { "pre-existing" in page() }, 30)
 
         val text = "pre-existing issue"
         val start = page().indexOf(text)
-        panel.view.pane.select(start, start + text.length)
-        val picked = panel.view.quote()!!
+        view.pane.select(start, start + text.length)
+        val picked = view.quote()!!
         assertEquals(question.id, picked.inReplyTo)
         assertEquals(SelectionKind.ANSWER, picked.kind)
         assertEquals(text, picked.text)
@@ -230,8 +235,8 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         val line = service.feed.file.toFile().readLines().last()
         assertTrue(line, "\"parent_id\":\"${question.id}\"" in line && "\"thread_id\":\"${question.id}\"" in line)
         PlatformTestUtil.waitWithEventsDispatching("Not shown", { "Mark a TODO" in page() }, 30)
-        panel.view.pane.select(0, 0)
-        assertNull(panel.view.quote())
+        view.pane.select(0, 0)
+        assertNull(view.quote())
         // One thread, both messages in it.
         assertEquals(listOf(question.id, follow.id), shownThreads(service.editorQuestions).single().map { it.question.id })
     }
@@ -239,7 +244,7 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
     fun testSelectionOutsideAnyQuestionAsksNothing() {
         ask("Why nine?")
         PlatformTestUtil.waitWithEventsDispatching("Not shown", { "Why nine?" in page() }, 30)
-        panel.view.pane.select(0, 2)
-        assertNull(panel.view.quote())
+        view.pane.select(0, 2)
+        assertNull(view.quote())
     }
 }

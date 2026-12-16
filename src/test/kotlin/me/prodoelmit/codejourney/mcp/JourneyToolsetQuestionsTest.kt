@@ -18,6 +18,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -87,6 +88,27 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
     private fun ask(journey: String, text: String) = await {
         val selection = QuestionSelection(SelectionKind.CODE, "x", "a.cpp", 4, 5, "x()")
         service.ask(PageSelection(journey, 1, selection), text)
+    }
+
+    fun testAProjectQuestionSaysThereIsNoFileOrJourneyAndItsReplyDoesToo() {
+        val service = project.service<JourneyService>()
+        val question = await { service.askEditor(QuestionSelection(SelectionKind.PROJECT, ""), "Where is main?") }
+
+        val listed = call("get_questions", "{}").json().questions().single()
+
+        assertEquals("project", listed.text("kind"))
+        assertEquals("project", listed.text("selection_kind"))
+        assertEquals(project.basePath, listed.text("project_path"))
+        for (key in listOf("journey_id", "file", "root", "step", "start_line")) {
+            assertTrue(key, listed[key].let { it == null || it is JsonNull })
+        }
+
+        call("answer_question", """{"id":"${question.id}","markdown":"In main.cpp."}""").json()
+        val reply = await { service.reply(question.id, "And the tests?", QuestionIntent.ASK) }
+        val followUp = call("get_questions", "{}").json().questions().single()
+        assertEquals(reply.id, followUp.text("id"))
+        assertEquals("project", followUp.text("kind"))
+        assertTrue(tools.getValue("get_questions").descriptor.description.contains("`project`"))
     }
 
     fun testApprovalCarriesTheDiffsAndTypedTextDoesNot() {
