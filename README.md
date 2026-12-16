@@ -17,7 +17,7 @@ reports back in the answer).
 **Threads.** A question opens a message thread in a popup at the place asked about. The journey text itself is not
 changed: the selected text is marked (amber while waiting, in the link colour once answered) and a line under the step
 names each thread; a click on either reopens the popup, and Escape or a click outside closes it (unsent text is
-kept). Type to reply; to quote, select text of a message and choose
+kept; a message being sent is not offered again, and comes back as unsent only if sending fails). Type to reply; to quote, select text of a message and choose
 *Reply with Quote* (same menu and shortcut). A reply is a follow-up with `parent_id` and `thread_id` (the thread's
 first question). *Copy as prompt* puts a message and its thread on the clipboard for an agent that is not listening.
 

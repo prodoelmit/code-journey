@@ -45,7 +45,7 @@ internal class NewThread(val place: String, val quote: String, val ask: suspend 
 /** What was typed into a popup and not sent: the text, the message it replies to and the quote of it. */
 internal data class Draft(val text: String, val replyTarget: String?, val quote: String?)
 
-/** The one open thread popup of a project, and what was typed but not sent. */
+/** The one open thread popup of a project, and what was typed but not sent; a message being sent is not in it. */
 @Service(Service.Level.PROJECT)
 internal class ThreadPopups {
     var current: ThreadPopup? = null
@@ -67,7 +67,8 @@ internal class ThreadPopups {
 /**
  * A thread at the place it is about, with the input for the next message: the choice of what it is, "Ask"
  * (explain only) or "Request" (an action the agent is asked to carry out, such as marking a TODO). Enter sends,
- * Shift+Enter breaks the line, Escape or a click outside closes; unsent text is kept.
+ * Shift+Enter breaks the line, Escape or a click outside closes; unsent text is kept. A message being sent leaves
+ * the input and comes back to it, with its quote, only if sending fails.
  *
  * @param anchor id of a message of the thread; null until [start] has been sent
  */
@@ -241,28 +242,46 @@ internal class ThreadPopup private constructor(
             val quoted = quote
             suspend { service.reply(to, text, chosen, quoted) }
         }
+        val message = Draft(input.text, replyTarget, quote)
         sending = true
         status.isVisible = false
+        // Out of the popup at once: closed and reopened meanwhile, it must not offer the message to be sent again.
+        input.text = ""
+        clearQuote()
         service.send(ask) { question, problem ->
             sending = false
             if (question == null) {
-                // The text stays, to be sent again; with the popup gone it goes into the warning.
-                if (Disposer.isDisposed(disposable)) service.warn("Cannot ask \"$text\": $problem")
-                else showStatus("Not sent: $problem")
-            } else {
-                popups.drafts.remove(draftKey)
-                if (anchor == null) {
-                    anchor = question.id
-                    draftKey = question.threadId ?: question.id
-                    popups.drafts.remove(draftKey)
-                }
-                if (input.text.trim() == text) input.text = ""
-                if (!Disposer.isDisposed(disposable)) {
-                    clearQuote()
-                    refresh()
-                }
+                giveBack(message, "$problem")
+            } else if (anchor == null) {
+                anchor = question.id
+                draftKey = question.threadId ?: question.id
+                if (!Disposer.isDisposed(disposable)) refresh()
             }
         }
+    }
+
+    /**
+     * Puts the [message] that was not sent back as the draft: into the popup open for it now, this one or a later
+     * one, else where the next one takes it from. What was typed since stays, after it.
+     */
+    private fun giveBack(message: Draft, problem: String) {
+        val open = popups.current?.takeIf { it.draftKey == draftKey }
+        if (open == null) {
+            popups.drafts[draftKey] = message.followedBy(popups.drafts[draftKey])
+            service.warn("Cannot ask \"${message.text.trim()}\": $problem")
+            return
+        }
+        val draft = message.followedBy(Draft(open.input.text, open.replyTarget, open.quote))
+        open.input.text = draft.text
+        open.setTarget(draft.replyTarget, draft.quote)
+        open.showStatus("Not sent: $problem")
+    }
+
+    /** One draft of two; the quote and what it replies to are those of [later], if it chose any. */
+    private fun Draft.followedBy(later: Draft?): Draft {
+        if (later == null) return this
+        val joined = if (later.text.isBlank()) text else "$text\n${later.text}"
+        return if (later.replyTarget == null) copy(text = joined) else later.copy(text = joined)
     }
 
     private fun refresh() {

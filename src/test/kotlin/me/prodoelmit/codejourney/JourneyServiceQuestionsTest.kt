@@ -11,6 +11,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +32,7 @@ import me.prodoelmit.codejourney.ui.JourneyPanel
 import me.prodoelmit.codejourney.ui.PageSelection
 import me.prodoelmit.codejourney.ui.QuestionsPanel
 import me.prodoelmit.codejourney.ui.ThreadPopup
+import me.prodoelmit.codejourney.ui.ThreadPopups
 import java.awt.datatransfer.DataFlavor
 import java.io.File
 import java.util.concurrent.Callable
@@ -359,14 +361,14 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
 
         popup.input.text = "Meaning?"
         popup.send()
-        PlatformTestUtil.waitWithEventsDispatching("Not sent", { popup.input.text.isEmpty() }, 30)
+        PlatformTestUtil.waitWithEventsDispatching("Not sent", { popup.view.messages.size == 1 }, 30)
         assertTrue(popup.view.isVisible)
         val first = service.questions.single().question
 
         popup.replyTo(first.id, "Meaning")
         popup.input.text = "Of what?"
         popup.send()
-        PlatformTestUtil.waitWithEventsDispatching("Not sent", { service.questions.size == 2 && popup.input.text.isEmpty() }, 30)
+        PlatformTestUtil.waitWithEventsDispatching("Not sent", { popup.view.messages.size == 2 }, 30)
         val reply = service.questions.last().question
         assertEquals(listOf(first.id, "Meaning"), listOf(reply.parentId, reply.selection.text))
         assertNull(popup.quote)
@@ -408,6 +410,88 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
         assertEquals("half a thought", again.input.text)
         Disposer.dispose(popup.popup)
         Disposer.dispose(again.popup)
+    }
+
+    fun testReopeningWhileSendingDoesNotOfferTheMessageAgain() {
+        showSample()
+        val root = ask("first prose", "Meaning?")
+        val popup = ThreadPopup.open(project, root.id)
+        popup.replyTo(root.id, "Meaning")
+        popup.input.text = "Of what?"
+        popup.send()
+
+        // Nothing is dispatched in between, so the send is still under way.
+        val again = ThreadPopup.open(project, root.id)
+
+        assertEquals("" to null, again.input.text to again.quote)
+        again.send()
+        PlatformTestUtil.waitWithEventsDispatching("Not sent", { again.view.messages.size == 2 }, 30)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertEquals("", again.input.text)
+        assertEquals(listOf("Meaning?", "Of what?"), service.questions.map { it.question.question })
+        Disposer.dispose(again.popup)
+    }
+
+    fun testWhatFailsToBeSentAfterClosingIsTheDraftAgain() {
+        showSample()
+        val root = ask("first prose", "Meaning?")
+        val popup = ThreadPopup.open(project, root.id)
+        popup.replyTo(root.id, "Meaning")
+        popup.input.text = "Of what?"
+        // Gone from the history behind the popup's back, so the reply cannot be saved.
+        service.history.delete(root.journeyId!!)
+        popup.send()
+        popup.close()
+        val drafts = project.service<ThreadPopups>().drafts
+        assertNull(drafts[root.id])
+
+        PlatformTestUtil.waitWithEventsDispatching("No draft", { root.id in drafts }, 30)
+
+        val again = ThreadPopup.open(project, root.id)
+        assertEquals("Of what?" to "Meaning", again.input.text to again.quote)
+        Disposer.dispose(again.popup)
+    }
+
+    fun testWhatFailsToBeSentComesBackToThePopupReopenedMeanwhile() {
+        showSample()
+        val failure = CompletableDeferred<Unit>()
+        val start = NewThread("Sample, step 1", "first prose") { _, _ ->
+            failure.await()
+            throw QuestionException("no room")
+        }
+        val popup = ThreadPopup.ask(project, start)
+        popup.input.text = "Meaning?"
+        popup.send()
+        val again = ThreadPopup.ask(project, start)
+        assertEquals("", again.input.text)
+        again.input.text = "And more"
+
+        failure.complete(Unit)
+
+        PlatformTestUtil.waitWithEventsDispatching("Not back", { again.input.text == "Meaning?\nAnd more" }, 30)
+        Disposer.dispose(again.popup)
+        val last = ThreadPopup.ask(project, start)
+        assertEquals("Meaning?\nAnd more", last.input.text)
+        Disposer.dispose(last.popup)
+    }
+
+    fun testWhatFailsToBeSentComesBackToTheOpenPopup() {
+        showSample()
+        val failure = CompletableDeferred<Unit>()
+        val popup = ThreadPopup.ask(project, NewThread("Sample, step 1", "first prose") { _, _ ->
+            failure.await()
+            throw QuestionException("no room")
+        })
+        popup.replyTo("any", "first")
+        popup.input.text = "Meaning?"
+        popup.send()
+        assertEquals("" to null, popup.input.text to popup.quote)
+
+        failure.complete(Unit)
+
+        PlatformTestUtil.waitWithEventsDispatching("Not back", { popup.input.text == "Meaning?" }, 30)
+        assertEquals("first", popup.quote)
+        Disposer.dispose(popup.popup)
     }
 
     fun testHiddenQuestionsTabIsRenderedWhenShown() {
