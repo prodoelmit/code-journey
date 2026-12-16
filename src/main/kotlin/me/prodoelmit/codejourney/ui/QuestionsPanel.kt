@@ -8,28 +8,51 @@ import com.intellij.ui.components.JBPanelWithEmptyText
 import me.prodoelmit.codejourney.JourneyService
 import me.prodoelmit.codejourney.ShownQuestion
 import java.awt.BorderLayout
+import java.awt.event.HierarchyEvent
 import javax.swing.JPanel
 
 /**
  * All threads, of every journey and of the editor, the one with the newest message first. A reply opens the
- * thread's popup.
+ * thread's popup. Rendered only while showing; what changed meanwhile is rendered when it is shown.
  */
 class QuestionsPanel(private val project: Project, parent: Disposable) : JPanel(BorderLayout()) {
     private val service = project.service<JourneyService>()
     internal val view = ThreadView(project, parent, followBottom = false, ::reply)
     private val page = JBPanelWithEmptyText(BorderLayout())
+    private var stale = false
+
+    /** For tests, which have nothing showing. */
+    internal var visible: () -> Boolean = { isShowing }
+        set(value) {
+            field = value
+            renderIfStale()
+        }
 
     init {
         page.emptyText.text = "No threads yet"
         page.emptyText.appendLine("Select text in a journey or code in the editor and choose Ask About Selection")
         add(page, BorderLayout.CENTER)
-        service.addListener(parent) { render() }
+        service.addListener(parent) {
+            stale = true
+            renderIfStale()
+        }
+        addHierarchyListener {
+            if (it.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L) renderIfStale()
+        }
+        stale = true
+        renderIfStale()
+    }
+
+    private fun renderIfStale() {
+        if (!stale || !visible()) return
+        stale = false
         render()
     }
 
     private fun reply(message: ShownQuestion, quote: String?, at: RelativePoint?) {
         val popup = ThreadPopup.open(project, message.question.id)
-        popup.replyTo(message.question.id, quote)
+        // The Reply link quotes nothing: it keeps the quote of an unsent draft.
+        if (quote != null || popup.quote == null) popup.replyTo(message.question.id, quote)
         if (at == null) popup.popup.showInCenterOf(this) else popup.popup.show(at)
     }
 

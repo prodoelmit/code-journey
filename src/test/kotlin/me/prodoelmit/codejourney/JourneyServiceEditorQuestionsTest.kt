@@ -47,7 +47,7 @@ class JourneyServiceEditorQuestionsTest : BasePlatformTestCase() {
         service.feed.file.toFile().delete()
         directory = FileUtil.createTempDirectory("journey", null)
         File(directory, "sample.txt").writeText((1..30).joinToString("") { "row $it of the file\n" })
-        panel = QuestionsPanel(project, testRootDisposable)
+        panel = QuestionsPanel(project, testRootDisposable).apply { visible = { true } }
     }
 
     override fun tearDown() {

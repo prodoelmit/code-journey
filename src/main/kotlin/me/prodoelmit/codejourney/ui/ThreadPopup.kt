@@ -24,6 +24,7 @@ import me.prodoelmit.codejourney.JourneyService
 import me.prodoelmit.codejourney.ShownQuestion
 import me.prodoelmit.codejourney.questions.Question
 import me.prodoelmit.codejourney.questions.QuestionIntent
+import me.prodoelmit.codejourney.questions.QuestionThread
 import java.awt.BorderLayout
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
@@ -33,13 +34,17 @@ import javax.swing.KeyStroke
 /** A thread not started yet: the place it is about and how its first message is saved. */
 internal class NewThread(val place: String, val quote: String, val ask: suspend (String, QuestionIntent) -> Question)
 
+/** What was typed into a popup and not sent: the text, the message it replies to and the quote of it. */
+internal data class Draft(val text: String, val replyTarget: String?, val quote: String?)
+
 /** The one open thread popup of a project, and what was typed but not sent. */
 @Service(Service.Level.PROJECT)
 internal class ThreadPopups {
     var current: ThreadPopup? = null
         private set
 
-    val drafts = HashMap<String, String>()
+    /** By thread id; of a thread not started yet, by its place and quote. */
+    val drafts = HashMap<String, Draft>()
 
     fun replace(popup: ThreadPopup) {
         current?.close()
@@ -66,8 +71,8 @@ internal class ThreadPopup private constructor(
     private val service = project.service<JourneyService>()
     private val popups = project.service<ThreadPopups>()
     private val disposable = Disposer.newDisposable("CodeJourney.Thread")
-    /** A new thread's draft is kept by its place, then as any other by its message. */
-    private val draftKey: String get() = anchor ?: start?.let { "${it.place}\n${it.quote}" }.orEmpty()
+    /** A new thread's draft is kept by its place, then as any other by the thread, whichever message opened it. */
+    private var draftKey: String = anchor?.let(::threadId) ?: start?.let { "${it.place}\n${it.quote}" }.orEmpty()
 
     val view = ThreadView(project, disposable, followBottom = true) { message, quote, _ ->
         replyTo(message.question.id, quote)
@@ -77,7 +82,7 @@ internal class ThreadPopup private constructor(
         lineWrap = true
         wrapStyleWord = true
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.SHIFT_DOWN_MASK), "insert-break")
-        text = popups.drafts[draftKey].orEmpty()
+        text = popups.drafts[draftKey]?.text.orEmpty()
     }
 
     /** What the typed text is. */
@@ -133,6 +138,7 @@ internal class ThreadPopup private constructor(
         view.isVisible = false
         header.text = start?.let { headerText(it.place, it.quote) }.orEmpty()
         updatePrompt()
+        popups.drafts[draftKey]?.let { setTarget(it.replyTarget, it.quote) }
 
         popup = JBPopupFactory.getInstance()
             .createComponentPopupBuilder(content, input)
@@ -152,7 +158,8 @@ internal class ThreadPopup private constructor(
             .createPopup()
         Disposer.register(popup, disposable)
         Disposer.register(disposable) {
-            if (input.text.isBlank()) popups.drafts.remove(draftKey) else popups.drafts[draftKey] = input.text
+            if (input.text.isBlank()) popups.drafts.remove(draftKey)
+            else popups.drafts[draftKey] = Draft(input.text, replyTarget, quote)
             popups.closed(this)
         }
 
@@ -172,20 +179,23 @@ internal class ThreadPopup private constructor(
 
     /** Makes the next message a reply to the message [id], quoting [text] of it if not null. */
     fun replyTo(id: String, text: String?) {
+        setTarget(id, text)
+        input.requestFocusInWindow()
+    }
+
+    private fun setTarget(id: String?, text: String?) {
         replyTarget = id
         quote = text
         quoteLabel.text = text?.let { "Quote: \u00ab${shortened(it)}\u00bb" }.orEmpty()
         chip.isVisible = text != null
         content.revalidate()
-        input.requestFocusInWindow()
     }
 
-    private fun clearQuote() {
-        replyTarget = null
-        quote = null
-        chip.isVisible = false
-        content.revalidate()
-    }
+    private fun threadId(id: String): String =
+        QuestionThread.of(service.questions.map { it.question })
+            .firstOrNull { thread -> thread.messages.any { it.id == id } }?.id ?: id
+
+    private fun clearQuote() = setTarget(null, null)
 
     fun send() {
         val text = input.text.trim()
@@ -210,9 +220,12 @@ internal class ThreadPopup private constructor(
                 else showStatus("Not sent: $problem")
             } else {
                 popups.drafts.remove(draftKey)
-                if (anchor == null) anchor = question.id
+                if (anchor == null) {
+                    anchor = question.id
+                    draftKey = question.threadId ?: question.id
+                    popups.drafts.remove(draftKey)
+                }
                 if (input.text.trim() == text) input.text = ""
-                popups.drafts.remove(draftKey)
                 if (!Disposer.isDisposed(disposable)) {
                     clearQuote()
                     refresh()
@@ -265,8 +278,12 @@ internal class ThreadPopup private constructor(
         private const val QUOTE_WIDTH = 70
 
         /** A popup for a new thread; the caller shows it. */
-        fun ask(project: Project, start: NewThread): ThreadPopup =
-            ThreadPopup(project, null, start).also(project.service<ThreadPopups>()::replace)
+        fun ask(project: Project, start: NewThread): ThreadPopup {
+            val popups = project.service<ThreadPopups>()
+            // Closed first, so that its draft is there for the new one.
+            popups.current?.close()
+            return ThreadPopup(project, null, start).also(popups::replace)
+        }
 
         /** A popup for the thread of the message [id]; the caller shows it. */
         fun open(project: Project, id: String): ThreadPopup {

@@ -248,7 +248,7 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
         val question = ask("first prose", "Meaning?")
         val asked = service.journey!!.id
         showSample("Other")
-        val tab = QuestionsPanel(project, testRootDisposable)
+        val tab = QuestionsPanel(project, testRootDisposable).apply { visible = { true } }
         fun shown() = tab.view.pane.document.let { it.getText(0, it.length) }
 
         await { service.answer(question.id, JourneyStep("It means little.")) }
@@ -379,6 +379,47 @@ class JourneyServiceQuestionsTest : BasePlatformTestCase() {
         assertFalse(again.view.messages.isNotEmpty() && service.questions.isNotEmpty())
         Disposer.dispose(popup.popup)
         Disposer.dispose(again.popup)
+    }
+
+    fun testDraftAndQuoteSurviveReopeningThroughAnotherMessageOfTheThread() {
+        showSample()
+        val root = ask("first prose", "Meaning?")
+        val reply = await { service.reply(root.id, "And?", QuestionIntent.ASK) }
+        val popup = ThreadPopup.open(project, root.id)
+        popup.replyTo(root.id, "Meaning")
+        popup.input.text = "half a thought"
+
+        val again = ThreadPopup.open(project, reply.id)
+
+        assertEquals("half a thought", again.input.text)
+        assertEquals("Meaning", again.quote)
+        Disposer.dispose(popup.popup)
+        Disposer.dispose(again.popup)
+    }
+
+    fun testAskingAboutTheSamePlaceTwiceKeepsTheText() {
+        showSample()
+        val start = NewThread("Sample, step 1", "first prose") { _, _ -> error("not sent") }
+        val popup = ThreadPopup.ask(project, start)
+        popup.input.text = "half a thought"
+
+        val again = ThreadPopup.ask(project, start)
+
+        assertEquals("half a thought", again.input.text)
+        Disposer.dispose(popup.popup)
+        Disposer.dispose(again.popup)
+    }
+
+    fun testHiddenQuestionsTabIsRenderedWhenShown() {
+        showSample()
+        val tab = QuestionsPanel(project, testRootDisposable)
+        fun shown() = tab.view.pane.document.let { it.getText(0, it.length) }
+        ask("first prose", "Meaning?")
+        assertTrue(tab.view.messages.isEmpty())
+
+        tab.visible = { true }
+
+        assertTrue(shown(), "Meaning?" in shown())
     }
 
     fun testActionIsRegisteredWithAFreeShortcut() {
