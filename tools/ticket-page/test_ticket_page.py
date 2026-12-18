@@ -290,6 +290,34 @@ class Text(Base):
         self.assertIn("int &lt;x&gt;;", page)
         self.refused(self.story([self.step(text="[c](diff:3)")]), needle="points at nothing")
 
+    def test_gfm_table(self):
+        md = tp.Markdown(None, "o/r")
+        table = ("Before.\n\n| Шаг | main | С правкой |\n|---|:-:|--:|\n"
+                 "| Отмена 1 | A **b** | `x \\| y` |\n| short |\n\nAfter.")
+        out = md.render(table, "t")
+        self.assertIn("<th>Шаг</th><th style=\"text-align:center\">main</th>"
+                      "<th style=\"text-align:right\">С правкой</th>", out)
+        self.assertIn("<td>Отмена 1</td>", out)
+        self.assertIn("<strong>b</strong>", out)
+        self.assertIn("<code>x | y</code>", out)  # escaped pipe inside code stays one cell
+        self.assertIn('<td style="text-align:right"></td>', out)  # short row padded
+        self.assertEqual(out.count("<tr>"), 3)
+        self.assertIn("<p>Before.</p>", out)
+        self.assertIn("<p>After.</p>", out)
+        self.assertNotIn("|---", out)
+        # a paragraph followed directly by a table is split; a lone pipe line is not a table
+        out = md.render("Intro\n| a | b |\n|---|---|\n| 1 | 2 |", "t")
+        self.assertIn("<p>Intro</p>", out)
+        self.assertIn("<td>2</td>", out)
+        out = md.render("a | b\nplain text", "t")
+        self.assertNotIn("<table>", out)
+        # the table survives a full build, in both languages
+        data = self.story([self.step(text="| a | b |\n|---|---|\n| 1 | 2 |", text_en="| c | d |\n|---|---|\n| 3 | 4 |")])
+        page = self.build(data)
+        self.assertIn("<th>a</th>", page)
+        self.assertIn("<td>4</td>", page)
+        self.assertNotIn("|---", page)
+
     def test_images(self):
         (self.dir / "shot.png").write_bytes(PNG)
         (self.dir / "shot2.png").write_bytes(PNG + b"x")

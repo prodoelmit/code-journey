@@ -24,7 +24,7 @@ A superset of the IDE plugin's `show_journey` input; `show_journey(file=story.js
 - `story`: `[{title, title_en, text, text_en}]` markdown blocks with images
 - `steps`: `text`, `text_en`, `title`+`title_en`, and `code`/`links`/`diffs`
   (`file` repo-relative, `anchor`, `line` hint, `end_anchor`, `lines_before`, `lines_after`, `label`, `label_en`)
-- Markdown: paragraphs, `###`, lists, `**b**`, `*i*`, `` `code` ``, links, fenced blocks, images, citations
+- Markdown: paragraphs, `###`, lists, GFM tables (header, alignment row, marks in cells, `\|`), `**b**`, `*i*`, `` `code` ``, links, fenced blocks, images, citations
   `[t](code:N)` / `(diff:N)` / `(link:N)`. Raw HTML is escaped. Images: local file or `https://artifacts.prodoelmit.me/…`.
 
 ## What is shown

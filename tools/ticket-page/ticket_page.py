@@ -283,6 +283,62 @@ class Markdown:
             return '<a href="%s" rel="noopener">%s</a>' % (m[2], label)
         return m[0]
 
+    @staticmethod
+    def cells(line):
+        """Split a table row on unescaped pipes outside code spans; `\\|` is a literal pipe."""
+        line = line.strip()
+        if line.startswith("|"):
+            line = line[1:]
+        out, cur, code, i = [], "", False, 0
+        while i < len(line):
+            ch = line[i]
+            if ch == "\\" and line[i + 1:i + 2] == "|":
+                cur += "|"
+                i += 2
+                continue
+            if ch == "`":
+                code = not code
+            if ch == "|" and not code:
+                out.append(cur.strip())
+                cur = ""
+            else:
+                cur += ch
+            i += 1
+        if cur.strip():
+            out.append(cur.strip())
+        return out
+
+    SEPARATOR = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+
+    def table_at(self, lines, i):
+        """True when lines[i] is a GFM table header and lines[i+1] its alignment row."""
+        return (i + 1 < len(lines) and "|" in lines[i] and "|" in lines[i + 1]
+                and bool(self.SEPARATOR.match(lines[i + 1]))
+                and len(self.cells(lines[i])) == len(self.cells(lines[i + 1])))
+
+    def table(self, lines, i, where, step, counts):
+        head = self.cells(lines[i])
+        align = []
+        for c in self.cells(lines[i + 1]):
+            align.append("center" if c.startswith(":") and c.endswith(":") else "right" if c.endswith(":")
+                         else "left" if c.startswith(":") else "")
+        j = i + 2
+        rows = []
+        while j < len(lines) and lines[j].strip() and "|" in lines[j]:
+            rows.append(self.cells(lines[j]))
+            j += 1
+
+        def cell(tag, k, text):
+            a = ' style="text-align:%s"' % align[k] if align[k] else ""
+            return "<%s%s>%s</%s>" % (tag, a, self.inline(text, where, step, counts), tag)
+
+        def row(tag, values):
+            values = (values + [""] * len(head))[:len(head)]
+            return "<tr>%s</tr>" % "".join(cell(tag, k, v) for k, v in enumerate(values))
+        html_ = '<div class="tbl"><table><thead>%s</thead><tbody>%s</tbody></table></div>' % (
+            row("th", head), "".join(row("td", r) for r in rows))
+        return html_, j
+
     def render(self, text, where, step=None, counts=None):
         lines = text.replace("\r\n", "\n").split("\n")
         out, i = [], 0
@@ -304,6 +360,9 @@ class Markdown:
                 figures = ["<figure>%s</figure>" % self.inline(l.strip(), where) for l in lines[i:j]]
                 out.append('<div class="pair">%s</div>' % "".join(figures) if len(figures) > 1 else figures[0])
                 i = j
+            elif self.table_at(lines, i):
+                block, i = self.table(lines, i, where, step, counts)
+                out.append(block)
             elif re.match(r"^#{3,4} ", line):
                 level = len(line) - len(line.lstrip("#"))
                 out.append("<h%d>%s</h%d>" % (level + 1, self.inline(line[level + 1:], where, step, counts), level + 1))
@@ -320,7 +379,8 @@ class Markdown:
             else:
                 j = i
                 while j < len(lines) and lines[j].strip() and not lines[j].strip().startswith("```") \
-                        and not image_line.match(lines[j]) and not re.match(r"^(#{3,4} |\s*([-*]|\d+\.) )", lines[j]):
+                        and not image_line.match(lines[j]) and not re.match(r"^(#{3,4} |\s*([-*]|\d+\.) )", lines[j]) \
+                        and not self.table_at(lines, j):
                     j += 1
                 out.append("<p>%s</p>" % self.inline("\n".join(lines[i:j]), where, step, counts))
                 i = j
@@ -469,6 +529,10 @@ details{border-top:1px solid #ccc}summary{cursor:pointer;padding:.3em .6em;font-
 .text{white-space:pre-wrap}.sides{display:flex;gap:1em;align-items:flex-start}
 .sides figure{flex:1;min-width:0;margin:0}
 code{font-family:ui-monospace,Menlo,monospace;font-size:90%}
+.tbl{overflow-x:auto;margin:.6em 0}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{border:1px solid #ccc;padding:.3em .55em;vertical-align:top;text-align:left;overflow-wrap:anywhere}
+th{background:#eee}tbody tr:nth-child(even){background:#fafafa}
 .split{display:block}
 .box,.step{scroll-margin-top:7em}
 .box:target{outline:3px solid #0969da;outline-offset:-2px}.step:target>h3{background:#fff8c5}
