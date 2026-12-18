@@ -111,6 +111,10 @@ Several sessions may follow the feed; the claim makes sure only one answers.
    answer in 10 minutes, the claim lapses and another session may take it.
 5. Do not repeat the answer in chat; one line saying that you answered is enough.
 
+`show_journey` also takes `file`, the path of a JSON file with `title`, `steps` and `root` (a ticket's `story.json`: its
+extra keys `title_en`, `text_en`, `story`, `page` are ignored and the Russian `text`/`title` is shown); give `file` or
+`title`+`steps`, not both.
+
 When you show a journey, pass `owner` to `show_journey`: questions about it are offered to you for 20 seconds
 before any other session can claim them.
 

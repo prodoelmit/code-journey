@@ -1,0 +1,51 @@
+{
+ "title": "Пробная страница: «Убрать разрывы и блокировки внутри многотактовых пауз»",
+ "title_en": "Trial page: remove layout breaks and locks hidden inside MM-rests",
+ "root": "/ABS/path/to/MuseScore",
+ "ticket": {
+  "number": 0,
+  "url": "https://github.com/musescore/MuseScore/issues/0",
+  "pr_url": "https://github.com/musescore/MuseScore/pull/0"
+ },
+ "page": {
+  "repo": "/ABS/path/to/MuseScore",
+  "base": "65796be4e421b58bb3de860f3839cf6e07d121fa",
+  "head": "cb86439a18bc2d84f7dae0e2e2fa1dc06f5cfcef",
+  "public_base": "65796be4e421b58bb3de860f3839cf6e07d121fa"
+ },
+ "story": [
+  {
+   "title": "Что менялось",
+   "title_en": "What changed",
+   "text": "`removeLayoutBreaksAndLocks` обходила только многотактовые паузы целиком, а разрывы и блокировки внутри них оставались.\n![до](shots/before.png)\n![после](shots/after.png)",
+   "text_en": "`removeLayoutBreaksAndLocks` walked multimeasure rests as a whole, so breaks and locks hidden inside them stayed.\n![before](shots/before.png)\n![after](shots/after.png)"
+  }
+ ],
+ "steps": [
+  {
+   "title": "Функция до правки",
+   "title_en": "The function before the fix",
+   "text": "Функция собирает блокировки и снимает разрывы ([код](code:1)). Этот код правка не затрагивает.",
+   "text_en": "The function collects locks and removes breaks ([code](code:1)). The fix does not touch this part.",
+   "code": [
+    {
+     "file": "src/engraving/editing/editpagelocks.cpp",
+     "anchor": "void EditPageLocks::removeLayoutBreaksAndLocks(Transaction& tx",
+     "lines_after": 12
+    }
+   ]
+  },
+  {
+   "title": "Правка",
+   "title_en": "The fix",
+   "text": "Обработка такта вынесена в лямбду, а для многотактовой паузы она вызывается и для каждого такта внутри ([правка](diff:1)).",
+   "text_en": "Per-measure work moves into a lambda, which is also called for every measure inside a multimeasure rest ([change](diff:1)).",
+   "diffs": [
+    {
+     "file": "src/engraving/editing/editpagelocks.cpp",
+     "anchor": "auto processMeasure = [&](MeasureBase* mb) {"
+    }
+   ]
+  }
+ ]
+}

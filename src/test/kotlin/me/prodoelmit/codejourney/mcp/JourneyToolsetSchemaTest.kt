@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.reflect.KCallable
 import kotlin.reflect.KParameter
@@ -34,5 +35,11 @@ class JourneyToolsetSchemaTest {
         assertEquals(code.toString(), listOf("file", "anchor"), code.required())
         val diff = step.jsonObject.getValue("properties").jsonObject.getValue("diffs").jsonObject.getValue("items")
         assertEquals(diff.toString(), listOf("file"), diff.required())
+    }
+
+    @Test
+    fun topLevelInputsAreAllOptional() {
+        assertTrue(properties.toString(), generate().requiredProperties.isEmpty())
+        assertTrue(properties.jsonObject.containsKey("file"))
     }
 }

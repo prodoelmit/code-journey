@@ -124,4 +124,41 @@ class JourneyHistoryTest {
             JourneyHistory.readInput(directory.resolve("absent.json"))
         }
     }
+
+    @Test
+    fun storyFileKeepsRussianAndIgnoresEnglishKeys() {
+        val story = temporary.newFile("story.json")
+        story.writeText(
+            """{"title":"Заголовок","title_en":"Title","root":"sub","ticket":{"number":1},
+              |"page":{"base":"a","head":"b","public_base":"c"},"story":[{"title":"t","text":"x","text_en":"y"}],
+              |"steps":[{"title":"Шаг","title_en":"Step","text":"Текст","text_en":"Text",
+              |"code":[{"file":"a.cpp","anchor":"x","label":"метка","label_en":"label"}]}]}""".trimMargin(),
+        )
+        val input = JourneyHistory.readInput(story.toPath())
+        assertEquals("Заголовок", input.title)
+        assertEquals("Шаг", input.steps.single().title)
+        assertEquals("Текст", input.steps.single().text)
+        assertEquals("метка", input.steps.single().code!!.single().label)
+    }
+
+    @Test
+    fun journeyFileArgumentIsResolved() {
+        val base = temporary.newFolder("project")
+        val nested = base.resolve("docs").apply { mkdirs() }
+        nested.resolve("s.json").writeText("""{"title":"T","root":"src","steps":[{"text":"t"}]}""")
+        nested.resolve("abs.json").writeText("""{"title":"T","root":"/abs/dir","steps":[{"text":"t"}]}""")
+        val home = temporary.newFolder("home")
+        home.resolve("h.json").writeText("""{"title":"H","steps":[{"text":"t"}]}""")
+        val b = base.path
+
+        assertEquals(nested.resolve("src").path, JourneyHistory.readInputFile("docs/s.json", b, home.path).root)
+        assertEquals("/abs/dir", JourneyHistory.readInputFile(nested.resolve("abs.json").path, null, home.path).root)
+        assertEquals("explicit", JourneyHistory.readInputFile("docs/s.json", b, home.path, "explicit").root)
+        assertEquals("H", JourneyHistory.readInputFile("~/h.json", null, home.path).title)
+        assertNull(JourneyHistory.readInputFile("~/h.json", null, home.path).root)
+        assertThrows(JourneyHistory.ImportException::class.java) { JourneyHistory.readInputFile("docs/s.json", null, home.path) }
+        assertThrows(JourneyHistory.ImportException::class.java) { JourneyHistory.readInputFile("nope.json", b, home.path) }
+        nested.resolve("bad.json").writeText("{nonsense")
+        assertThrows(JourneyHistory.ImportException::class.java) { JourneyHistory.readInputFile("docs/bad.json", b, home.path) }
+    }
 }

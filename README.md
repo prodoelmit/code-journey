@@ -97,7 +97,7 @@ This repo is a Claude Code marketplace. The plugin in [`claude-plugin/`](claude-
 from session start to its end (a plugin monitor, interactive sessions only), whatever the working directory,
 and carries the [skill](claude-plugin/skills/code-journey/SKILL.md) that tells Claude how to answer. Start
 Claude Code anywhere: the questions of all projects arrive, and `get_questions(claim=true)` gives each to one
-session only. After updating, check that the plugin shows version 0.11.0 (the version is bumped with every change,
+session only. After updating, check that the plugin shows version 0.12.0 (the version is bumped with every change,
 or Claude Code keeps the cached copy):
 
 ```sh
@@ -163,6 +163,13 @@ code[], block_problems[]}`:
 | `diff` | `invalid`, `unknown_ref`, `file_not_found`, `empty_diff`, `binary`, `too_big`, `git_failed`, `truncated`, `ambiguous`, `fuzzy`, `unresolved`, `unavailable` |
 | `image` | `file_not_found`, `too_big`, `unsupported`, `remote`, `forbidden_scheme` |
 | `fence` | `unknown_language`, `highlight_failed` |
+
+### From a file
+
+Instead of `title` and `steps`, `show_journey(file="path/to/story.json")` reads them (and `root`) from a JSON file;
+`~/` and project-relative paths work, a relative `root` in the file starts at the file's directory and an explicit
+`root` argument wins. The file may carry more keys, they are ignored: `story.json` of a ticket page adds
+`title_en`, `text_en`, `story` and `page` for `tools/ticket-page` (see its README); the IDE shows the Russian `text`/`title`.
 
 ## Blocks
 

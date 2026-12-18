@@ -160,7 +160,7 @@ class JourneyToolsetQuestionsTest : BasePlatformTestCase() {
         assertTrue("projectPath" in schema("list_journeys").propertiesSchema.keys)
         assertTrue("projectPath" in schema("reopen_journey").propertiesSchema.keys)
         assertEquals(setOf("id", "markdown"), schema("answer_question").requiredProperties)
-        assertEquals(setOf("title", "steps"), schema("show_journey").requiredProperties)
+        assertTrue(schema("show_journey").requiredProperties.isEmpty()) // title+steps or file
         assertTrue("reply_to" in schema("show_journey").propertiesSchema.keys)
         assertTrue("owner" in schema("show_journey").propertiesSchema.keys)
     }

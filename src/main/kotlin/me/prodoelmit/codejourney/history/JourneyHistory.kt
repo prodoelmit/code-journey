@@ -17,6 +17,7 @@ import me.prodoelmit.codejourney.questions.SelectionKind
 import me.prodoelmit.codejourney.questions.proposalState
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -431,6 +432,29 @@ class JourneyHistory(private val directory: Path, private val clock: () -> Long 
             if (input.title.isBlank()) throw ImportException("The journey has a blank title")
             if (input.steps.isEmpty()) throw ImportException("The journey has no steps")
             return input
+        }
+
+        /**
+         * Reads a journey file given as the `file` argument of `show_journey`: `~/` is the home directory, a
+         * relative path starts at [projectBase]. A relative `root` inside the file starts at the file's directory;
+         * an explicit [rootArgument] wins over the file's `root`.
+         */
+        fun readInputFile(path: String, projectBase: String?, home: String, rootArgument: String? = null): JourneyInput {
+            val expanded = if (path == "~" || path.startsWith("~/")) home + path.removePrefix("~") else path
+            val file = try {
+                val given = Path.of(expanded)
+                if (given.isAbsolute) given
+                else Path.of(projectBase ?: throw ImportException("A relative file path needs an open project directory"))
+                    .resolve(given)
+            } catch (e: InvalidPathException) {
+                throw ImportException("Not a path: $path")
+            }
+            val input = readInput(file)
+            val root = rootArgument?.takeIf { it.isNotBlank() } ?: input.root?.takeIf { it.isNotBlank() }?.let {
+                val given = try { Path.of(it) } catch (e: InvalidPathException) { return@let it }
+                if (given.isAbsolute) it else file.toAbsolutePath().parent.resolve(given).normalize().toString()
+            }
+            return input.copy(root = root)
         }
     }
 }

@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import me.prodoelmit.codejourney.JourneyService
+import me.prodoelmit.codejourney.history.JourneyHistory
+import me.prodoelmit.codejourney.history.JourneyInput
 import me.prodoelmit.codejourney.history.JourneyRecord
 import me.prodoelmit.codejourney.model.ApprovedDiff
 import me.prodoelmit.codejourney.model.ApprovedProposal
@@ -61,6 +63,7 @@ class JourneyToolset : McpToolset {
         |end_anchor), so never paste file contents into the prose; `diffs`, opened in the IDE's diff viewer,
         |from before/after texts or git revisions, optionally with inline hunks; local images with
         |![alt](path); and ```lang fenced blocks.
+        |Instead of inline `title` and `steps` you can pass `file`, the path of a JSON file with them (a story.json).
         |The result gives the line every link resolved to and the lines every excerpt shows, and lists the
         |links that could not be located reliably, the inline citations that point at nothing and what is
         |wrong with any block, with the journey's id and the project's question feed.
@@ -69,12 +72,18 @@ class JourneyToolset : McpToolset {
         """,
     )
     suspend fun show_journey(
-        @McpDescription(description = "Title of the walkthrough.")
-        title: String,
-        @McpDescription(description = "Steps in reading order, at least one.")
-        steps: List<JourneyStep>,
+        @McpDescription(description = "Title of the walkthrough. Not with `file`.")
+        title: String? = null,
+        @McpDescription(description = "Steps in reading order, at least one. Not with `file`.")
+        steps: List<JourneyStep>? = null,
         @McpDescription(description = "Directory that relative link paths start from. Default: the project directory.")
         root: String? = null,
+        @McpDescription(
+            description = "Instead of `title` and `steps`: path of a JSON file (`~/` allowed; relative to the project " +
+                "directory) with `title`, `steps` and optionally `root` (a relative one starts at the file's " +
+                "directory), e.g. a story.json. Other keys in it are ignored; an explicit `root` argument wins.",
+        )
+        file: String? = null,
         @McpDescription(
             description = "Id of a pending question, from get_questions, that this walkthrough answers: for an answer " +
                 "that is a whole new flow; otherwise use answer_question. Default: none.",
@@ -86,14 +95,27 @@ class JourneyToolset : McpToolset {
         )
         owner: String? = null,
     ): JourneyResult {
-        if (title.isBlank()) mcpFail("title must not be blank")
-        if (steps.isEmpty()) mcpFail("steps must not be empty")
         val context = currentCoroutineContext().project
+        val input = if (file.isNullOrBlank()) {
+            if (title == null || steps == null) mcpFail("give either `file`, or `title` and `steps`")
+            JourneyInput(title, steps, root)
+        } else {
+            if (title != null || steps != null) mcpFail("give either `file` or `title` and `steps`, not both")
+            try {
+                withContext(Dispatchers.IO) {
+                    JourneyHistory.readInputFile(file.trim(), context.basePath, System.getProperty("user.home"), root)
+                }
+            } catch (e: JourneyHistory.ImportException) {
+                mcpFail("file: " + e.message)
+            }
+        }
+        if (input.title.isBlank()) mcpFail("title must not be blank")
+        if (input.steps.isEmpty()) mcpFail("steps must not be empty")
         val replyTo = reply_to?.takeIf { it.isNotBlank() }
         return questions {
             // An answer is shown in the project the question was asked in.
             val service = replyTo?.let { owning(it, context) } ?: context.service<JourneyService>()
-            val result = service.show(title, steps, root?.takeIf { it.isNotBlank() }, replyTo)
+            val result = service.show(input.title, input.steps, input.root?.takeIf { it.isNotBlank() }, replyTo)
             replyTo?.let(QuestionClaims.shared::release)
             val journey = result.journey_id
             if (journey != null && !owner.isNullOrBlank()) QuestionClaims.shared.prefer(journey, owner.trim())
