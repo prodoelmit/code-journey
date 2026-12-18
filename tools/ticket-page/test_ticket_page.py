@@ -1,5 +1,6 @@
 """Tests for ticket_page.py. Run: python3 -I tools/ticket-page/test_ticket_page.py  (stdlib + git, no network)."""
 
+import glob
 import re
 import json
 import os
@@ -418,12 +419,13 @@ class Guard(Base):
 
 
 class Browser(Base):
-    CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    SHELLS = sorted(glob.glob(os.environ.get("CHROME_HEADLESS_SHELL") or str(
+        Path.home() / ".cache/ticket-page/chrome-headless-shell/*/*/chrome-headless-shell")), reverse=True)
 
     def test_real_chrome_under_the_server_csp(self):
         node = shutil.which("node")
-        if not node or not Path(self.CHROME).exists():
-            self.skipTest("node or Chrome missing")
+        if not node or not self.SHELLS:
+            self.skipTest("node or chrome-headless-shell missing (see README); Google Chrome.app is never used")
         import base64
         (self.dir / "shot.png").write_bytes(base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
@@ -434,7 +436,8 @@ class Browser(Base):
                                self.step(text="Два [c](code:1)", text_en="Two [c](code:1)",
                                          code=[{"file": "src/a.cpp", "anchor": "int a10()"}])], ticket=ticket))
         r = subprocess.run([node, str(HERE / "browser_check.mjs"), str(Path(self.tmp) / "out"), "--expect-pr", "42"],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=120,
+                           env=dict(os.environ, CHROME_HEADLESS_SHELL=self.SHELLS[0], TP_WATCH_PARENT="1"))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 

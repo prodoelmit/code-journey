@@ -2,14 +2,17 @@
 // Real-browser check of a built ticket page, under the same CSP the artifact server sends (sandbox, no scripts).
 //   node browser_check.mjs BUNDLE_DIR [--expect-pr N]      serve the bundle locally with the sandbox CSP
 //   node browser_check.mjs --url https://artifacts.prodoelmit.me/b/<hash>/   check a published bundle
-// Needs Chrome (CHROME env or the macOS default) and node >= 22 (global WebSocket/fetch). Exit 1 on a failed check.
+// Needs chrome-headless-shell (never Google Chrome.app): CHROME_HEADLESS_SHELL env, or the newest one under
+// ~/.cache/ticket-page (npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/ticket-page),
+// and node >= 22 (global WebSocket/fetch). Without the shell the check prints SKIP and exits 0. Exit 1 on a failed check.
+// The shell always dies with the check: own process group, signal/exit handlers, and a detached watchdog for SIGKILL.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import { findShell } from './headless_shell.mjs';
 
-const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const CSP = 'sandbox allow-downloads allow-popups allow-popups-to-escape-sandbox';
 const MIME = { '.html': 'text/html; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const args = process.argv.slice(2);
@@ -33,12 +36,38 @@ if (!url) {
   base = `http://127.0.0.1:${server.address().port}/`;
 }
 
+const shell = findShell();
+if (!shell) {
+  console.log('SKIP browser check: chrome-headless-shell is not installed (npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/ticket-page, or set CHROME_HEADLESS_SHELL). Google Chrome.app is never used.');
+  server?.close();
+  process.exit(0);
+}
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-chrome-'));
-const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${profile}`,
-  '--remote-debugging-port=0', '--window-size=1200,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const chrome = spawn(shell, ['--disable-gpu', '--no-first-run', `--user-data-dir=${profile}`,
+  '--remote-debugging-port=0', '--window-size=1200,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+const pgid = chrome.pid;
+// SIGKILL of this process cannot be handled and macOS has no parent-death signal: a detached sh polls our pid and reaps the group.
+const watchdog = spawn('sh', ['-c', 'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; kill -TERM -- "-$2" 2>/dev/null; sleep 1; kill -KILL -- "-$2" 2>/dev/null; rm -rf "$3"',
+  'sh', String(process.pid), String(pgid), profile], { stdio: 'ignore', detached: true });
+watchdog.unref();
+let cleaned = false;
+const cleanup = () => {
+  if (cleaned) return; cleaned = true;
+  for (const sig of ['SIGTERM', 'SIGKILL']) { try { process.kill(-pgid, sig); } catch {} }
+  try { watchdog.kill(); } catch {}
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  try { server?.close(); } catch {}
+};
+process.on('exit', cleanup);
+for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { cleanup(); process.exit(code); });
+process.on('uncaughtException', (e) => { console.error(e); cleanup(); process.exit(1); });
+process.on('unhandledRejection', (e) => { console.error(e); cleanup(); process.exit(1); });
+// opt-in (the python test sets it): if whoever started us is killed, we are reparented; clean up and go
+if (process.env.TP_WATCH_PARENT) { const pp = process.ppid; setInterval(() => { if (process.ppid !== pp) process.exit(143); }, 500); }
 const wsUrl = await new Promise((resolve, reject) => {
   let buf = '';
   chrome.stderr.on('data', (d) => { buf += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf); if (m) resolve(m[1]); });
+  chrome.once('exit', () => reject(new Error('chrome exited before it was ready')));
   setTimeout(() => reject(new Error('chrome did not start')), 15000);
 });
 const ws = new WebSocket(wsUrl);
@@ -70,9 +99,13 @@ const state = () => ev(`JSON.stringify({lang: document.documentElement.lang, tex
   links: [...document.querySelectorAll('header a')].map(a=>a.getAttribute('href')),
   toggle: [...document.querySelectorAll('.toggle a')].map(a=>[a.textContent,a.getAttribute('href'),getComputedStyle(a).backgroundColor])})`).then(JSON.parse);
 
+// test hooks for the cleanup tests (test_cleanup.py)
+const fault = process.env.TP_TEST_FAULT;
+if (fault === 'exception') throw new Error('injected exception');
+if (fault === 'hold') { console.log('HOLDING'); await new Promise(() => setInterval(() => {}, 1000)); }
 await goto(base);
 let ru = await state();
-check(ru.lang === 'ru' && RU.test(ru.text) && !/\bPR is not open yet\b|\bWhat changed\b/.test(ru.text), 'RU page: Russian text visible, English hidden');
+check(fault !== 'fail' && ru.lang === 'ru' && RU.test(ru.text) && !/\bPR is not open yet\b|\bWhat changed\b/.test(ru.text), 'RU page: Russian text visible, English hidden');
 check(ru.scripts === 0, 'page has no <script> (the server sandbox would block it anyway)');
 const prLinks = (s) => s.links.filter((h) => /github\.com\/musescore\/MuseScore\/pull\/\d+$/i.test(h));
 if (expectPr) check(prLinks(ru).some((h) => h.endsWith('/pull/' + expectPr)), `header holds the PR link #${expectPr}`);
@@ -178,6 +211,6 @@ if (!url) {
 }
 
 console.log(`${checks - failures.length}/${checks} checks passed`);
-ws.close(); chrome.kill(); server?.close(); await new Promise((r) => setTimeout(r, 500));
-fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+ws.close();
+cleanup();
 process.exit(failures.length ? 1 : 0);
